@@ -3,6 +3,7 @@ import re
 import json
 import time
 import random
+from urllib.parse import quote_plus
 from datetime import datetime
 import requests
 import gspread
@@ -12,7 +13,7 @@ from bs4 import BeautifulSoup
 
 # --- CONFIGURACIÓN ---
 SHEET_NAME = "Pickle_Precios_DB"
-CODIGO_POSTAL_MERCADONA = "28038"  # Cambia por tu CP
+CODIGO_POSTAL_MERCADONA = "28038"
 
 def conectar_google_sheets():
     scopes = [
@@ -29,23 +30,6 @@ def conectar_google_sheets():
     client = gspread.authorize(creds)
     return client.open(SHEET_NAME)
 
-def obtener_precio_mercadona(producto_id):
-    if not producto_id:
-        return None
-    url = f"https://tienda.mercadona.es/api/products/{str(producto_id).strip()}/?lang=es&wh={CODIGO_POSTAL_MERCADONA}"
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-    }
-    try:
-        res = requests.get(url, headers=headers, timeout=10)
-        if res.status_code == 200:
-            data = res.json()
-            precio_str = data.get("price_instructions", {}).get("unit_price")
-            return float(precio_str) if precio_str else None
-    except Exception as e:
-        print(f"⚠️ Error Mercadona ({producto_id}): {e}")
-    return None
-
 def limpiar_numero(texto):
     if not texto:
         return None
@@ -54,10 +38,51 @@ def limpiar_numero(texto):
         return float(match.group(1).replace(",", "."))
     return None
 
-def extraer_precio_desde_html(html):
+def obtener_mercadona_por_id(producto_id):
+    if not producto_id:
+        return None, None
+    url = f"https://tienda.mercadona.es/api/products/{str(producto_id).strip()}/?lang=es&wh={CODIGO_POSTAL_MERCADONA}"
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    try:
+        res = requests.get(url, headers=headers, timeout=10)
+        if res.status_code == 200:
+            data = res.json()
+            precio = data.get("price_instructions", {}).get("unit_price")
+            titulo = data.get("display_name", "")
+            return (float(precio) if precio else None), titulo
+    except Exception as e:
+        print(f"⚠️ Error Mercadona ID ({producto_id}): {e}")
+    return None, None
+
+def buscar_mercadona_web(page, termino):
+    """Busca en Mercadona usando Playwright y devuelve (precio, id_encontrado, titulo)."""
+    try:
+        url = f"https://tienda.mercadona.es/search-results?query={quote_plus(termino)}"
+        page.goto(url, wait_until="domcontentloaded", timeout=25000)
+        page.wait_for_timeout(3000)
+
+        # Si pide código postal la primera vez, lo rellenamos
+        cp_input = page.query_selector("input[name='postalCode']")
+        if cp_input:
+            cp_input.fill(CODIGO_POSTAL_MERCADONA)
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(2500)
+
+        # Primer producto de la parrilla
+        enlace = page.query_selector("a[href*='/product/']")
+        if enlace:
+            href = enlace.get_attribute("href") or ""
+            match_id = re.search(r"/product/(\d+)", href)
+            if match_id:
+                prod_id = match_id.group(1)
+                precio, titulo = obtener_mercadona_por_id(prod_id)
+                return precio, prod_id, titulo
+    except Exception as e:
+        print(f"⚠️ Error búsqueda Mercadona ({termino}): {e}")
+    return None, None, None
+
+def extraer_precio_ficha_html(html):
     soup = BeautifulSoup(html, "html.parser")
-    
-    # 1. Buscar en bloques JSON-LD (Schema Product)
     for script in soup.find_all("script", type="application/ld+json"):
         try:
             data = json.loads(script.string)
@@ -69,54 +94,86 @@ def extraer_precio_desde_html(html):
                     offers = offers[0]
                 price = offers.get("price")
                 if price:
-                    return float(str(price).replace(",", "."))
+                    return float(str(price).replace(",", ".")), data.get("name", "")
         except Exception:
             continue
 
-    # 2. Buscar en meta tags estándar
     for prop in ["product:price:amount", "og:price:amount"]:
         meta = soup.find("meta", property=prop) or soup.find("meta", attrs={"name": prop})
         if meta and meta.get("content"):
             val = limpiar_numero(meta["content"])
             if val:
-                return val
+                return val, ""
 
-    # 3. Respaldo por atributos/clases habituales en tiendas online
-    selectores = [
-        "[data-test='fop-price']",          # Alcampo
-        ".price .value",                    # Ahorramás (Salesforce)
-        "[itemprop='price']",               # Estándar HTML5
-        ".product-price",
-        ".sales .value"
-    ]
-    for sel in selectores:
+    for sel in ["[data-test='fop-price']", ".price .value", "[itemprop='price']", ".sales .value"]:
         el = soup.select_one(sel)
         if el:
-            val = el.get("content") or el.get_text(strip=True)
-            num = limpiar_numero(val)
+            num = limpiar_numero(el.get("content") or el.get_text(strip=True))
             if num:
-                return num
-    return None
+                return num, ""
+    return None, ""
 
-def obtener_precio_web(page, url):
-    if not url or not str(url).startswith("http"):
-        return None
+def consultar_o_buscar_alcampo(page, url_actual, termino):
     try:
-        page.goto(url.strip(), wait_until="domcontentloaded", timeout=30000)
-        page.wait_for_timeout(random.randint(2500, 4000))
-        html = page.content()
-        return extraer_precio_desde_html(html)
+        if url_actual and str(url_actual).startswith("http"):
+            page.goto(url_actual.strip(), wait_until="domcontentloaded", timeout=25000)
+            page.wait_for_timeout(2500)
+            precio, titulo = extraer_precio_ficha_html(page.content())
+            return precio, url_actual.strip(), titulo
+
+        # Búsqueda por nombre en Alcampo
+        search_url = f"https://www.compraonline.alcampo.es/search?q={quote_plus(termino)}"
+        page.goto(search_url, wait_until="domcontentloaded", timeout=25000)
+        page.wait_for_timeout(3500)
+
+        primer_link = page.query_selector("a[href*='/products/']")
+        if primer_link:
+            href = primer_link.get_attribute("href")
+            full_url = href if href.startswith("http") else f"https://www.compraonline.alcampo.es{href}"
+            page.goto(full_url, wait_until="domcontentloaded", timeout=25000)
+            page.wait_for_timeout(2500)
+            precio, titulo = extraer_precio_ficha_html(page.content())
+            return precio, full_url, titulo
     except Exception as e:
-        print(f"⚠️ Error web ({url}): {e}")
-        return None
+        print(f"⚠️ Error Alcampo ({termino}): {e}")
+    return None, url_actual, ""
+
+def consultar_o_buscar_ahorramas(page, url_actual, termino):
+    try:
+        if url_actual and str(url_actual).startswith("http"):
+            page.goto(url_actual.strip(), wait_until="domcontentloaded", timeout=25000)
+            page.wait_for_timeout(2500)
+            precio, titulo = extraer_precio_ficha_html(page.content())
+            return precio, url_actual.strip(), titulo
+
+        # Búsqueda por nombre en Ahorramás (Salesforce Commerce Cloud)
+        search_url = f"https://www.ahorramas.com/on/demandware.store/Sites-Ahorramas-Site/es/Search-Show?q={quote_plus(termino)}"
+        page.goto(search_url, wait_until="domcontentloaded", timeout=25000)
+        page.wait_for_timeout(3500)
+
+        primer_link = page.query_selector(".product-tile .pdp-link a, .product-tile a[href$='.html']")
+        if primer_link:
+            href = primer_link.get_attribute("href")
+            full_url = href if href.startswith("http") else f"https://www.ahorramas.com{href}"
+            page.goto(full_url, wait_until="domcontentloaded", timeout=25000)
+            page.wait_for_timeout(2500)
+            precio, titulo = extraer_precio_ficha_html(page.content())
+            return precio, full_url, titulo
+    except Exception as e:
+        print(f"⚠️ Error Ahorramás ({termino}): {e}")
+    return None, url_actual, ""
 
 def main():
-    print("🚀 Iniciando rastreo de precios...")
+    print("🚀 Iniciando rastreo y búsqueda automática...")
     sheet = conectar_google_sheets()
     ws_base = sheet.worksheet("Ingredientes_Base")
     ws_dest = sheet.worksheet("Precios_Actuales")
 
-    productos = ws_base.get_all_records()
+    filas = ws_base.get_all_values()
+    if len(filas) < 2:
+        print("No hay productos en Ingredientes_Base.")
+        return
+
     resultados = []
     ahora = datetime.now().strftime("%Y-%m-%d %H:%M")
 
@@ -131,55 +188,36 @@ def main():
             timezone_id="Europe/Madrid",
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
         )
-        # Ocultar huella webdriver básica
         context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
         page = context.new_page()
 
-        for item in productos:
-            nombre = item.get("nombre", "")
-            if not nombre:
+        for idx, fila in enumerate(filas[1:], start=2):
+            # Asegurar longitud mínima de 6 columnas
+            while len(fila) < 6:
+                fila.append("")
+
+            ing_id, nombre, unidad, merc_id, alca_url, ahor_url = fila[:6]
+            if not nombre.strip():
                 continue
-            print(f"🔍 Consultando: {nombre}...")
 
-            p_merc = obtener_precio_mercadona(item.get("mercadona_id"))
-            p_alca = obtener_precio_web(page, item.get("alcampo_url"))
-            p_ahor = obtener_precio_web(page, item.get("ahorramas_url"))
+            if not ing_id.strip():
+                ing_id = f"ing_{idx-1:02d}"
+                ws_base.update_cell(idx, 1, ing_id)
 
-            precios_validos = {
-                "Mercadona": p_merc,
-                "Alcampo": p_alca,
-                "Ahorramás": p_ahor
-            }
-            precios_filtrados = {k: v for k, v in precios_validos.items() if v is not None}
+            print(f"🔍 Procesando: {nombre}...")
 
-            if precios_filtrados:
-                mas_barato = min(precios_filtrados, key=precios_filtrados.get)
-                precio_min = precios_filtrados[mas_barato]
+            # 1. Mercadona
+            if merc_id.strip():
+                p_merc, t_merc = obtener_mercadona_por_id(merc_id)
             else:
-                mas_barato = "Sin datos"
-                precio_min = ""
+                p_merc, nuevo_id, t_merc = buscar_mercadona_web(page, nombre)
+                if nuevo_id:
+                    ws_base.update_cell(idx, 4, nuevo_id)
 
-            resultados.append([
-                item.get("id", ""),
-                nombre,
-                p_merc if p_merc is not None else "",
-                p_alca if p_alca is not None else "",
-                p_ahor if p_ahor is not None else "",
-                mas_barato,
-                precio_min,
-                ahora
-            ])
-            time.sleep(random.uniform(1.0, 2.0))
+            # 2. Alcampo
+            p_alca, nueva_alca, t_alca = consultar_o_buscar_alcampo(page, alca_url, nombre)
+            if nueva_alca and nueva_alca != alca_url:
+                ws_base.update_cell(idx, 5, nueva_alca)
 
-        browser.close()
-
-    ws_dest.clear()
-    encabezados = [
-        "id", "nombre", "precio_mercadona", "precio_alcampo",
-        "precio_ahorramas", "mas_barato", "precio_minimo", "ultima_actualizacion"
-    ]
-    ws_dest.update(values=[encabezados] + resultados, range_name="A1")
-    print("✅ ¡Precios actualizados en Google Sheets!")
-
-if __name__ == "__main__":
-    main()
+            # 3. Ahorramás
+            p_ahor, nueva_ahor, t_ahor = consultar_o_buscar_ahorramas(page, ahor_url
