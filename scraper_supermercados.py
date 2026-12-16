@@ -220,4 +220,46 @@ def main():
                 ws_base.update_cell(idx, 5, nueva_alca)
 
             # 3. Ahorramás
-            p_ahor, nueva_ahor, t_ahor = consultar_o_buscar_ahorramas(page, ahor_url
+            p_ahor, nueva_ahor, t_ahor = consultar_o_buscar_ahorramas(page, ahor_url, nombre)
+            
+            if nueva_ahor and nueva_ahor != ahor_url:
+                ws_base.update_cell(idx, 6, nueva_ahor)
+
+            precios = {"Mercadona": p_merc, "Alcampo": p_alca, "Ahorramás": p_ahor}
+            validos = {k: v for k, v in precios.items() if v is not None}
+
+            if validos:
+                mas_barato = min(validos, key=validos.get)
+                precio_min = validos[mas_barato]
+            else:
+                mas_barato = "Sin datos"
+                precio_min = ""
+
+            detalle_productos = f"M: {t_merc or '-'} | AL: {t_alca or '-'} | AH: {t_ahor or '-'}"
+
+            resultados.append([
+                ing_id,
+                nombre,
+                p_merc if p_merc is not None else "",
+                p_alca if p_alca is not None else "",
+                p_ahor if p_ahor is not None else "",
+                mas_barato,
+                precio_min,
+                detalle_productos,
+                ahora
+            ])
+            time.sleep(random.uniform(1.0, 2.0))
+
+        browser.close()
+
+    ws_dest.clear()
+    encabezados = [
+        "id", "nombre", "precio_mercadona", "precio_alcampo",
+        "precio_ahorramas", "mas_barato", "precio_minimo",
+        "producto_detectado", "ultima_actualizacion"
+    ]
+    ws_dest.update(values=[encabezados] + resultados, range_name="A1")
+    print("✅ ¡Precios y enlaces actualizados!")
+
+if __name__ == "__main__":
+    main()
