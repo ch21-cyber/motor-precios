@@ -54,31 +54,89 @@ def obtener_mercadona_por_id(producto_id):
         print(f"⚠️ Error Mercadona ID ({producto_id}): {e}")
     return None, None
 
-def buscar_mercadona_web(page, termino):
-    """Busca en Mercadona usando Playwright y devuelve (precio, id_encontrado, titulo)."""
+import unicodedata
+
+CATALOGO_MERCADONA_CACHE = None
+
+def normalizar_texto(texto):
+    texto = str(texto).lower().strip()
+    return "".join(
+        c for c in unicodedata.normalize("NFD", texto)
+        if unicodedata.category(c) != "Mn"
+    )
+
+def extraer_productos_recursivo(nodo, lista):
+    if isinstance(nodo, dict):
+        if "id" in nodo and "display_name" in nodo and "price_instructions" in nodo:
+            lista.append(nodo)
+        for v in nodo.values():
+            extraer_productos_recursivo(v, lista)
+    elif isinstance(nodo, list):
+        for item in nodo:
+            extraer_productos_recursivo(item, lista)
+
+def cargar_catalogo_mercadona():
+    global CATALOGO_MERCADONA_CACHE
+    if CATALOGO_MERCADONA_CACHE is not None:
+        return CATALOGO_MERCADONA_CACHE
+
+    print("📦 Descargando catálogo JSON de Mercadona...")
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    productos = []
     try:
-        url = f"https://tienda.mercadona.es/search-results?query={quote_plus(termino)}"
-        page.goto(url, wait_until="domcontentloaded", timeout=25000)
-        page.wait_for_timeout(3000)
+        res = requests.get(
+            f"https://tienda.mercadona.es/api/categories/?lang=es&wh={CODIGO_POSTAL_MERCADONA}",
+            headers=headers,
+            timeout=15
+        )
+        if res.status_code == 200:
+            subcat_ids = []
+            for cat in res.json().get("results", []):
+                for sub in cat.get("categories", []):
+                    if "id" in sub:
+                        subcat_ids.append(sub["id"])
 
-        # Si pide código postal la primera vez, lo rellenamos
-        cp_input = page.query_selector("input[name='postalCode']")
-        if cp_input:
-            cp_input.fill(CODIGO_POSTAL_MERCADONA)
-            page.keyboard.press("Enter")
-            page.wait_for_timeout(2500)
-
-        # Primer producto de la parrilla
-        enlace = page.query_selector("a[href*='/product/']")
-        if enlace:
-            href = enlace.get_attribute("href") or ""
-            match_id = re.search(r"/product/(\d+)", href)
-            if match_id:
-                prod_id = match_id.group(1)
-                precio, titulo = obtener_mercadona_por_id(prod_id)
-                return precio, prod_id, titulo
+            for sid in subcat_ids:
+                r = requests.get(
+                    f"https://tienda.mercadona.es/api/categories/{sid}/?lang=es&wh={CODIGO_POSTAL_MERCADONA}",
+                    headers=headers,
+                    timeout=10
+                )
+                if r.status_code == 200:
+                    extraer_productos_recursivo(r.json(), productos)
     except Exception as e:
-        print(f"⚠️ Error búsqueda Mercadona ({termino}): {e}")
+        print(f"⚠️ Error cargando catálogo Mercadona: {e}")
+
+    CATALOGO_MERCADONA_CACHE = productos
+    return productos
+
+def buscar_mercadona_api(termino):
+    """Busca en el catálogo JSON de Mercadona por coincidencia de palabras."""
+    catalogo = cargar_catalogo_mercadona()
+    palabras = [p for p in normalizar_texto(termino).split() if len(p) > 2]
+    if not palabras:
+        return None, None, None
+
+    mejor_prod = None
+    mejor_score = 0
+
+    for prod in catalogo:
+        nombre_norm = normalizar_texto(prod.get("display_name", ""))
+        coincidencias = sum(1 for p in palabras if p in nombre_norm)
+        if coincidencias == len(palabras):
+            # Prioriza coincidencias exactas y nombres más cortos/directos
+            score = coincidencias * 10 - len(nombre_norm) * 0.01
+            if score > mejor_score:
+                mejor_score = score
+                mejor_prod = prod
+
+    if mejor_prod:
+        prod_id = str(mejor_prod.get("id"))
+        precio_str = mejor_prod.get("price_instructions", {}).get("unit_price")
+        precio = float(precio_str) if precio_str else None
+        titulo = mejor_prod.get("display_name", "")
+        return precio, prod_id, titulo
+
     return None, None, None
 
 def extraer_precio_ficha_html(html):
@@ -206,11 +264,12 @@ def main():
 
             print(f"🔍 Procesando: {nombre}...")
 
+           
             # 1. Mercadona
             if merc_id.strip():
                 p_merc, t_merc = obtener_mercadona_por_id(merc_id)
             else:
-                p_merc, nuevo_id, t_merc = buscar_mercadona_web(page, nombre)
+                p_merc, nuevo_id, t_merc = buscar_mercadona_api(nombre)
                 if nuevo_id:
                     ws_base.update_cell(idx, 4, nuevo_id)
 
