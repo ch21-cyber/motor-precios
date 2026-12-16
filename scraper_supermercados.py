@@ -19,15 +19,11 @@ CODIGO_POSTAL_MERCADONA = "28038"
 SINONIMOS = {
     "serrano": ["serrano", "curado"],
     "curado": ["curado", "serrano"],
-    "hamburguesa": ["hamburguesa", "burger"],
-    "hamburguesas": ["hamburguesa", "burger"],
-    "burger": ["burger", "hamburguesa"],
+    "hamburguesa": ["hamburguesa", "burguer"],
+    "hamburguesas": ["hamburguesa", "burguer"],
     "patatas": ["patatas", "patata"],
     "galletas": ["galletas", "galleta"],
     "empanadillas": ["empanadillas", "empanadilla"],
-    "queso": ["queso"],
-    "sin": ["sin"],
-    "lactosa": ["lactosa"],
 }
 
 CATALOGO_MERCADONA_CACHE = None
@@ -108,12 +104,24 @@ def extraer_productos_recursivo(nodo, lista):
             extraer_productos_recursivo(item, lista)
 
 
+def recolectar_ids_categorias(nodo, ids):
+    if isinstance(nodo, dict):
+        if "id" in nodo and "categories" in nodo:
+            for sub in nodo["categories"]:
+                if "id" in sub:
+                    ids.add(sub["id"])
+                recolectar_ids_categorias(sub, ids)
+    elif isinstance(nodo, list):
+        for item in nodo:
+            recolectar_ids_categorias(item, ids)
+
+
 def cargar_catalogo_mercadona():
     global CATALOGO_MERCADONA_CACHE
     if CATALOGO_MERCADONA_CACHE is not None:
         return CATALOGO_MERCADONA_CACHE
 
-    print("📦 Descargando catálogo JSON de Mercadona...")
+    print("📦 Descargando catálogo completo de Mercadona...")
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     productos = []
     try:
@@ -123,11 +131,8 @@ def cargar_catalogo_mercadona():
             timeout=15,
         )
         if res.status_code == 200:
-            subcat_ids = []
-            for cat in res.json().get("results", []):
-                for sub in cat.get("categories", []):
-                    if "id" in sub:
-                        subcat_ids.append(sub["id"])
+            subcat_ids = set()
+            recolectar_ids_categorias(res.json().get("results", []), subcat_ids)
 
             for sid in subcat_ids:
                 r = requests.get(
@@ -136,15 +141,24 @@ def cargar_catalogo_mercadona():
                     timeout=10,
                 )
                 if r.status_code == 200:
-                    extraer_productos_recursivo(r.json(), productos)
+                    data_cat = r.json()
+                    extraer_productos_recursivo(data_cat, productos)
+                    for sub2 in data_cat.get("categories", []):
+                        sid2 = sub2.get("id")
+                        if sid2 and sid2 not in subcat_ids:
+                            r2 = requests.get(
+                                f"https://tienda.mercadona.es/api/categories/{sid2}/?lang=es&wh={CODIGO_POSTAL_MERCADONA}",
+                                headers=headers,
+                                timeout=10,
+                            )
+                            if r2.status_code == 200:
+                                extraer_productos_recursivo(r2.json(), productos)
     except Exception as e:
         print(f"⚠️ Error cargando catálogo Mercadona: {e}")
 
-    # Deduplicar por ID
-    unicos = {}
-    for p in productos:
-        unicos[str(p["id"])] = p
+    unicos = {str(p["id"]): p for p in productos}
     CATALOGO_MERCADONA_CACHE = list(unicos.values())
+    print(f"✅ Catálogo Mercadona cargado: {len(CATALOGO_MERCADONA_CACHE)} productos.")
     return CATALOGO_MERCADONA_CACHE
 
 
@@ -201,7 +215,6 @@ def buscar_top3_mercadona(termino):
 
         if aciertos > 0:
             ratio = aciertos / len(tokens)
-            # Exigimos al menos 60% de palabras clave coincidentes
             if ratio >= 0.6:
                 score = (ratio * 100) + (aciertos * 10) - (len(nombre_norm) * 0.05)
                 puntuados.append((score, prod))
@@ -254,6 +267,9 @@ def extraer_ficha_html(html, url_actual):
         og_img = soup.find("meta", property="og:image")
         if og_img:
             imagen = og_img.get("content", "")
+
+    if imagen and imagen.startswith("/"):
+        imagen = "https://www.ahorramas.com" + imagen
 
     if not titulo:
         h1 = soup.find("h1")
