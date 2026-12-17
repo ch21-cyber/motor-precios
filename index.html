@@ -169,14 +169,14 @@
     const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
     const TURNOS = ["Comida", "Cena"];
 
-    let state = {
+   let state = {
       apiUrl: localStorage.getItem("pickle_api_url") || "",
       ingredientes: [],
       precios: [],
       candidatos: [],
       recetas: [],
       menu: [],
-      checkedIds: JSON.parse(localStorage.getItem("pickle_checked") || "{}")
+      checkedIds: JSON.parse(localStorage.getItem("pickle_checked") || "{}"),
       extrasCompra: JSON.parse(localStorage.getItem("pickle_extras_compra") || "{}")
     };
 
