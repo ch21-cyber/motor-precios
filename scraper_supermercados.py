@@ -439,7 +439,7 @@ def main():
 
     resultados_actuales = []
     nuevos_candidatos = []
-    ids_rebuscados = set()
+    rebuscados_claves = set()
     ahora = datetime.now().strftime("%Y-%m-%d %H:%M")
 
     with sync_playwright() as p:
@@ -475,7 +475,7 @@ def main():
             if merc_id.strip():
                 info_merc = obtener_mercadona_por_id(merc_id)
             else:
-                ids_rebuscados.add(ing_id)
+                rebuscados_claves.add((ing_id, "Mercadona"))
                 top_merc = buscar_top_mercadona(nombre)
                 for rank, cand in enumerate(top_merc, start=1):
                     nuevos_candidatos.append([
@@ -492,7 +492,7 @@ def main():
             if alca_url.strip().startswith("http"):
                 info_alca = consultar_url_fija(page, alca_url)
             else:
-                ids_rebuscados.add(ing_id)
+                rebuscados_claves.add((ing_id, "Alcampo"))
                 top_alca = buscar_top_alcampo(page, nombre)
                 for rank, cand in enumerate(top_alca, start=1):
                     nuevos_candidatos.append([
@@ -509,7 +509,7 @@ def main():
             if ahor_url.strip().startswith("http"):
                 info_ahor = consultar_url_fija(page, ahor_url)
             else:
-                ids_rebuscados.add(ing_id)
+                rebuscados_claves.add((ing_id, "Ahorramás"))
                 top_ahor = buscar_top_ahorramas(page, nombre)
                 for rank, cand in enumerate(top_ahor, start=1):
                     nuevos_candidatos.append([
@@ -576,12 +576,12 @@ def main():
     ws_dest.update(values=[enc_dest] + resultados_actuales, range_name="A1")
 
     # Conservar candidatos antiguos de productos no rebuscados
-    if nuevos_candidatos:
+   if nuevos_candidatos:
         existentes = ws_cand.get_all_values()
         conservados = []
         if len(existentes) > 1:
             for row in existentes[1:]:
-                if row and row[0] not in ids_rebuscados:
+                if row and len(row) >= 3 and (row[0], row[2]) not in rebuscados_claves:
                     conservados.append(row[:9])
 
         ws_cand.clear()
