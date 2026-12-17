@@ -781,22 +781,22 @@
     }
 
     // --- VISTA 4: PRECIOS CON FOTOS, PESO Y CAJA vs. KG/L ---
-    function renderPrecios() {
+ function renderPrecios() {
       const q = (document.getElementById("searchPrecio").value || "").toLowerCase();
       const filtered = state.ingredientes.filter(i => i.nombre.toLowerCase().includes(q));
 
-      const cardSuper = (label, imgUrl, pack, ref, formato, esGanador) => `
-        <div class="rounded-2xl p-2 border flex flex-col items-center justify-between ${
+      const cardSuper = (ingId, label, imgUrl, pack, ref, formato, esGanador) => `
+        <button type="button" onclick="openProductoZoom('${escAttr(ingId)}', '${escAttr(label)}')" class="w-full text-center rounded-2xl p-2 border flex flex-col items-center justify-between active:scale-95 transition cursor-pointer ${
           esGanador
             ? "bg-emerald-50/70 border-emerald-400/80"
-            : "bg-[#fcf8f5] border-zinc-200/60"
+            : "bg-[#fcf8f5] border-zinc-200/60 hover:border-zinc-300"
         }">
-          ${imgUrl ? `<img src="${imgUrl}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-8 h-8 object-contain mb-1 rounded-lg">` : ''}
+          ${imgUrl ? `<img src="${imgUrl}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-10 h-10 object-contain mb-1 rounded-lg">` : ''}
           <span class="text-[10px] font-medium ${esGanador ? 'text-emerald-700' : 'text-zinc-400'}">${label}</span>
           <span class="text-xs font-bold text-zinc-900 mt-0.5">${formatEur(pack)}</span>
           <span class="text-[10px] text-zinc-500">${formatEur(ref) !== "-" ? `${formatEur(ref)}/kg·L` : '—'}</span>
           ${formato ? `<span class="mt-1 px-1.5 py-0.5 rounded-md bg-white/90 border border-zinc-200/70 text-[9px] font-medium text-zinc-600">${formato}</span>` : ''}
-        </div>
+        </button>
       `;
 
       document.getElementById("preciosList").innerHTML = filtered.map(ing => {
@@ -809,13 +809,13 @@
         return `
           <div class="glass rounded-3xl p-3.5 space-y-3">
             <div class="flex justify-between items-center gap-2.5">
-              <div class="flex items-center gap-3 min-w-0">
+              <div onclick="openProductoZoom('${escAttr(ing.id)}', '${escAttr(ganador || "Mercadona")}')" class="flex items-center gap-3 min-w-0 cursor-pointer">
                 ${img
                   ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-11 h-11 object-contain rounded-2xl bg-white border border-zinc-100 shrink-0">`
                   : `<div class="w-11 h-11 rounded-2xl bg-zinc-100 flex items-center justify-center text-zinc-400 text-xs shrink-0">🛒</div>`}
                 <div class="min-w-0">
-                  <h3 class="text-sm font-bold text-zinc-900 truncate">${ing.nombre}</h3>
-                  <span class="text-[11px] text-zinc-500 block">
+                  <h3 class="text-sm font-bold text-zinc-900 leading-tight line-clamp-2">${ing.nombre}</h3>
+                  <span class="text-[11px] text-zinc-500 block mt-0.5">
                     ${p ? `Más rentable (€/kg·L): <b class="text-emerald-600">${ganador}</b>` : 'Pendiente de rastreo'}
                   </span>
                 </div>
@@ -827,14 +827,79 @@
 
             ${p ? `
               <div class="grid grid-cols-3 gap-2 text-center">
-                ${cardSuper("Mercadona", p.img_mercadona, p.precio_mercadona, p.ref_mercadona, extraerFormato(titulos.Mercadona), ganador === "Mercadona")}
-                ${cardSuper("Alcampo", p.img_alcampo, p.precio_alcampo, p.ref_alcampo, extraerFormato(titulos.Alcampo), ganador === "Alcampo")}
-                ${cardSuper("Ahorramás", p.img_ahorramas, p.precio_ahorramas, p.ref_ahorramas, extraerFormato(titulos["Ahorramás"]), ganador === "Ahorramás")}
+                ${cardSuper(ing.id, "Mercadona", p.img_mercadona, p.precio_mercadona, p.ref_mercadona, extraerFormato(titulos.Mercadona), ganador === "Mercadona")}
+                ${cardSuper(ing.id, "Alcampo", p.img_alcampo, p.precio_alcampo, p.ref_alcampo, extraerFormato(titulos.Alcampo), ganador === "Alcampo")}
+                ${cardSuper(ing.id, "Ahorramás", p.img_ahorramas, p.precio_ahorramas, p.ref_ahorramas, extraerFormato(titulos["Ahorramás"]), ganador === "Ahorramás")}
               </div>
             ` : `<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200/60 px-3 py-2 rounded-2xl">Se buscará en la próxima ejecución de GitHub Actions.</p>`}
           </div>
         `;
       }).join("");
+    }
+
+    function openProductoZoom(ingId, superName) {
+      const ing = state.ingredientes.find(i => String(i.id) === String(ingId));
+      const p = getPrecioObj(ingId);
+      if (!ing || !p) return;
+
+      const titulos = parseTitulosDetalle(p.producto_detectado);
+      const map = {
+        Mercadona: { img: p.img_mercadona, pack: p.precio_mercadona, ref: p.ref_mercadona, raw: ing.mercadona_id },
+        Alcampo: { img: p.img_alcampo, pack: p.precio_alcampo, ref: p.ref_alcampo, raw: ing.alcampo_url },
+        "Ahorramás": { img: p.img_ahorramas, pack: p.precio_ahorramas, ref: p.ref_ahorramas, raw: ing.ahorramas_url }
+      };
+      const d = map[superName];
+      if (!d) return;
+
+      const titulo = titulos[superName] || ing.nombre;
+      const formato = extraerFormato(titulo);
+      const esGanador = p.mas_barato_kg_l === superName;
+      const webUrl = superName === "Mercadona"
+        ? (d.raw ? `https://tienda.mercadona.es/product/${String(d.raw).trim()}/` : "")
+        : (String(d.raw || "").startsWith("http") ? d.raw : "");
+
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold ${esGanador ? 'bg-emerald-100 text-emerald-700' : 'bg-zinc-100 text-zinc-700'}">${superName}</span>
+              ${esGanador ? `<span class="text-[11px] font-semibold text-emerald-600">★ Más rentable</span>` : ""}
+            </div>
+            <button onclick="closeModal()" class="text-zinc-400 text-sm px-1">Cerrar</button>
+          </div>
+
+          <div class="w-full h-52 rounded-3xl bg-[#fcf8f5] border border-zinc-200/70 flex items-center justify-center p-4">
+            ${d.img
+              ? `<img src="${d.img}" referrerpolicy="no-referrer" class="max-h-full max-w-full object-contain rounded-2xl">`
+              : `<span class="text-zinc-400 text-sm">Sin imagen disponible</span>`}
+          </div>
+
+          <div class="space-y-1">
+            <h3 class="text-base font-bold text-zinc-900 leading-snug">${titulo}</h3>
+            <p class="text-xs text-zinc-500">${ing.nombre}</p>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200/70">
+              <span class="text-[10px] text-zinc-400 block">Caja</span>
+              <span class="text-sm font-bold text-zinc-900">${formatEur(d.pack)}</span>
+            </div>
+            <div class="p-3 rounded-2xl border ${esGanador ? 'bg-emerald-50/70 border-emerald-400/80' : 'bg-[#fcf8f5] border-zinc-200/70'}">
+              <span class="text-[10px] ${esGanador ? 'text-emerald-700' : 'text-zinc-400'} block">€/kg·L</span>
+              <span class="text-sm font-bold ${esGanador ? 'text-emerald-700' : 'text-zinc-900'}">${formatEur(d.ref)}</span>
+            </div>
+            <div class="p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200/70">
+              <span class="text-[10px] text-zinc-400 block">Formato</span>
+              <span class="text-sm font-bold text-zinc-900">${formato || "—"}</span>
+            </div>
+          </div>
+
+          <div class="flex gap-2">
+            ${webUrl ? `<a href="${webUrl}" target="_blank" rel="noopener" class="flex-1 text-center py-3 rounded-2xl border border-zinc-300 text-xs font-semibold text-zinc-800 hover:bg-zinc-50 transition">Ver en ${superName} ↗</a>` : ""}
+            <button onclick="openCandidatosModal('${escAttr(ing.id)}', '${escAttr(ing.nombre)}')" class="flex-1 py-3 rounded-2xl bg-zinc-900 text-white text-xs font-semibold active:scale-95 transition">Cambiar opción</button>
+          </div>
+        </div>
+      `);
     }
 
     async function handleAddIngrediente(e) {
