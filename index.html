@@ -707,10 +707,24 @@
       const q = (document.getElementById("searchPrecio").value || "").toLowerCase();
       const filtered = state.ingredientes.filter(i => i.nombre.toLowerCase().includes(q));
 
+      const cardSuper = (label, imgUrl, pack, ref, esGanador) => `
+        <div class="rounded-2xl p-2 border flex flex-col items-center justify-between ${
+          esGanador
+            ? "bg-emerald-50/70 border-emerald-400/80"
+            : "bg-[#fcf8f5] border-zinc-200/60"
+        }">
+          ${imgUrl ? `<img src="${imgUrl}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-8 h-8 object-contain mb-1 rounded-lg">` : ''}
+          <span class="text-[10px] font-medium ${esGanador ? 'text-emerald-700' : 'text-zinc-400'}">${label}</span>
+          <span class="text-xs font-bold text-zinc-900 mt-0.5">${formatEur(pack)}</span>
+          <span class="text-[10px] text-zinc-500">${ref ? `${formatEur(ref)}/kg·L` : '—'}</span>
+        </div>
+      `;
+
       document.getElementById("preciosList").innerHTML = filtered.map(ing => {
         const p = getPrecioObj(ing.id);
         const img = getBestImage(p, ing.id);
         const cands = state.candidatos.filter(c => String(c.id_ingrediente) === String(ing.id));
+        const ganador = p ? p.mas_barato_kg_l : "";
 
         return `
           <div class="glass rounded-3xl p-3.5 space-y-3">
@@ -721,7 +735,9 @@
                   : `<div class="w-11 h-11 rounded-2xl bg-zinc-100 flex items-center justify-center text-zinc-400 text-xs shrink-0">🛒</div>`}
                 <div class="min-w-0">
                   <h3 class="text-sm font-bold text-zinc-900 truncate">${ing.nombre}</h3>
-                  <span class="text-[11px] text-zinc-500 block">${p ? `Mejor: <b class="text-emerald-600">${p.mas_barato_kg_l}</b>` : 'Pendiente de rastreo'}</span>
+                  <span class="text-[11px] text-zinc-500 block">
+                    ${p ? `Más rentable (€/kg·L): <b class="text-emerald-600">${ganador}</b>` : 'Pendiente de rastreo'}
+                  </span>
                 </div>
               </div>
               <button onclick="openCandidatosModal('${escAttr(ing.id)}', '${escAttr(ing.nombre)}')" class="text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-zinc-900/5 hover:bg-zinc-900/10 text-zinc-800 shrink-0 transition">
@@ -731,21 +747,9 @@
 
             ${p ? `
               <div class="grid grid-cols-3 gap-2 text-center">
-                <div class="bg-[#fcf8f5] rounded-2xl p-2 border border-zinc-200/60 flex flex-col items-center">
-                  ${p.img_mercadona ? `<img src="${p.img_mercadona}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-8 h-8 object-contain mb-1 rounded-lg">` : ''}
-                  <span class="text-[10px] text-zinc-400">Mercadona</span>
-                  <span class="text-xs font-bold text-zinc-900">${formatEur(p.precio_mercadona)}</span>
-                </div>
-                <div class="bg-[#fcf8f5] rounded-2xl p-2 border border-zinc-200/60 flex flex-col items-center">
-                  ${p.img_alcampo ? `<img src="${p.img_alcampo}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-8 h-8 object-contain mb-1 rounded-lg">` : ''}
-                  <span class="text-[10px] text-zinc-400">Alcampo</span>
-                  <span class="text-xs font-bold text-zinc-900">${formatEur(p.precio_alcampo)}</span>
-                </div>
-                <div class="bg-[#fcf8f5] rounded-2xl p-2 border border-zinc-200/60 flex flex-col items-center">
-                  ${p.img_ahorramas ? `<img src="${p.img_ahorramas}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-8 h-8 object-contain mb-1 rounded-lg">` : ''}
-                  <span class="text-[10px] text-zinc-400">Ahorramás</span>
-                  <span class="text-xs font-bold text-zinc-900">${formatEur(p.precio_ahorramas)}</span>
-                </div>
+                ${cardSuper("Mercadona", p.img_mercadona, p.precio_mercadona, p.ref_mercadona, ganador === "Mercadona")}
+                ${cardSuper("Alcampo", p.img_alcampo, p.precio_alcampo, p.ref_alcampo, ganador === "Alcampo")}
+                ${cardSuper("Ahorramás", p.img_ahorramas, p.precio_ahorramas, p.ref_ahorramas, ganador === "Ahorramás")}
               </div>
             ` : `<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200/60 px-3 py-2 rounded-2xl">Se buscará en la próxima ejecución de GitHub Actions.</p>`}
           </div>
