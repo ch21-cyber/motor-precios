@@ -584,12 +584,12 @@ def main():
                     if row and len(row) >= 3 and (row[0], row[2]) not in rebuscados_claves:
                         conservados.append(row[:9])
 
-    ws_cand.clear()
-    enc_cand = [
-        "id_ingrediente", "nombre_buscado", "supermercado", "rank",
-        "titulo_producto", "precio_pack", "precio_kg_l", "imagen_url", "id_o_url"
-    ]
-    ws_cand.update(values=[enc_cand] + conservados + nuevos_candidatos, range_name="A1")
+            ws_cand.clear()
+            enc_cand = [
+                "id_ingrediente", "nombre_buscado", "supermercado", "rank",
+                "titulo_producto", "precio_pack", "precio_kg_l", "imagen_url", "id_o_url"
+            ]
+            ws_cand.update(values=[enc_cand] + conservados + nuevos_candidatos, range_name="A1")
 
 print("✅ ¡Todo actualizado sin perder candidatos previos!")
 
