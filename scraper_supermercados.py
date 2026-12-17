@@ -576,7 +576,7 @@ def main():
     ws_dest.update(values=[enc_dest] + resultados_actuales, range_name="A1")
 
     # Conservar candidatos antiguos de productos no rebuscados
-   if nuevos_candidatos:
+  if nuevos_candidatos:
         existentes = ws_cand.get_all_values()
         conservados = []
         if len(existentes) > 1:
