@@ -334,7 +334,7 @@ def extraer_ficha_html(html, url_actual):
         for prop in ["product:price:amount", "og:price:amount"]:
             meta = soup.find("meta", property=prop) or soup.find("meta", attrs={"name": prop})
             if meta and meta.get("content"):
-                precio_pack = limpiar_numero(meta["content"])
+                precio_pack = limpiar_numero_pack(meta["content"])
                 if precio_pack:
                     break
 
