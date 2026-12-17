@@ -169,7 +169,7 @@
     const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
     const TURNOS = ["Comida", "Cena"];
 
-   let state = {
+    let state = {
       apiUrl: localStorage.getItem("pickle_api_url") || "",
       ingredientes: [],
       precios: [],
@@ -264,6 +264,7 @@
         return null;
       }
     }
+
     async function lanzarScraperGithub() {
       const token = localStorage.getItem("pickle_gh_token") || "";
       if (!token) {
@@ -835,58 +836,6 @@
       document.getElementById("shoppingListContainer").innerHTML = listHtml || `<p class="text-xs text-zinc-500 text-center py-8">Asigna platos en el Menú o añade un producto suelto arriba.</p>`;
     }
 
-      const items = Object.values(agrupados);
-      let totMerc = 0, totAlca = 0, totAhor = 0;
-
-      const listHtml = items.map(item => {
-        const p = getPrecioObj(item.ing_id);
-        const img = getBestImage(p, item.ing_id);
-        const envases = Math.ceil(item.cantidad);
-        const pm = p ? toNum(p.precio_mercadona) : 0;
-        const pa = p ? toNum(p.precio_alcampo) : 0;
-        const ph = p ? toNum(p.precio_ahorramas) : 0;
-
-        totMerc += pm * envases;
-        totAlca += pa * envases;
-        totAhor += ph * envases;
-        const checked = !!state.checkedIds[item.ing_id];
-
-        return `
-          <div onclick="toggleCheckItem('${item.ing_id}')" class="glass rounded-3xl p-3 flex items-center justify-between cursor-pointer transition ${checked ? 'opacity-45' : ''}">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${checked ? 'bg-zinc-900 border-zinc-900 text-white' : 'border-zinc-300 bg-white'}">${checked ? '✓' : ''}</div>
-              ${img ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-9 h-9 object-contain rounded-xl bg-white border border-zinc-100 shrink-0">` : ''}
-              <div class="min-w-0">
-                <p class="text-sm font-medium truncate ${checked ? 'line-through text-zinc-400' : 'text-zinc-900'}">${item.nombre}</p>
-                <p class="text-[11px] text-zinc-500">${envases} envase(s) · Mejor en <b>${p ? p.mas_barato_kg_l : '-'}</b></p>
-              </div>
-            </div>
-            <span class="text-xs font-bold text-zinc-800 shrink-0 pl-2">${p ? formatEur((Math.min(...[pm, pa, ph].filter(x => x > 0)) || 0) * envases) : '-'}</span>
-          </div>
-        `;
-      }).join("");
-
-      const supers = [
-        { name: "Mercadona", total: totMerc },
-        { name: "Alcampo", total: totAlca },
-        { name: "Ahorramás", total: totAhor }
-      ];
-      const validTotals = supers.filter(s => s.total > 0).map(s => s.total);
-      const minTotal = validTotals.length ? Math.min(...validTotals) : -1;
-
-      document.getElementById("superTotalsGrid").innerHTML = supers.map(s => {
-        const isBest = s.total > 0 && s.total === minTotal;
-        return `
-          <div class="p-2.5 rounded-2xl border ${isBest ? 'border-emerald-500 bg-emerald-50/70' : 'border-zinc-200/80 bg-[#fcf8f5]'}">
-            <span class="text-[11px] text-zinc-500 block">${s.name}</span>
-            <span class="text-sm font-bold ${isBest ? 'text-emerald-700' : 'text-zinc-900'}">${formatEur(s.total)}</span>
-          </div>
-        `;
-      }).join("");
-
-      document.getElementById("shoppingListContainer").innerHTML = listHtml || `<p class="text-xs text-zinc-500 text-center py-8">Asigna platos en el Menú Semanal para generar tu lista.</p>`;
-    }
-
     function toggleCheckItem(id) {
       state.checkedIds[id] = !state.checkedIds[id];
       localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds));
@@ -900,7 +849,7 @@
     }
 
     // --- VISTA 4: PRECIOS CON FOTOS, PESO Y CAJA vs. KG/L ---
- function renderPrecios() {
+    function renderPrecios() {
       const q = (document.getElementById("searchPrecio").value || "").toLowerCase();
       const filtered = state.ingredientes.filter(i => i.nombre.toLowerCase().includes(q));
 
