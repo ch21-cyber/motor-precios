@@ -57,6 +57,9 @@
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
           </svg>
         </button>
+        <button onclick="lanzarScraperGithub()" title="Actualizar precios (GitHub Actions)" class="p-2.5 rounded-2xl glass text-zinc-700 active:scale-95 transition">
+          ⚡
+        </button>
         <button onclick="openConfigModal()" title="Configurar URL" class="p-2.5 rounded-2xl glass text-zinc-700 active:scale-95 transition">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
@@ -183,6 +186,10 @@
           </p>
           <input id="inputApiUrl" type="url" value="${state.apiUrl}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-zinc-900">
           <button onclick="saveApiUrl()" class="w-full py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold active:scale-95 transition">Guardar y conectar</button>
+          <div class="pt-2 border-t border-zinc-200 space-y-2">
+            <label class="text-xs font-semibold text-zinc-700 block">Token GitHub (para lanzar ⚡)</label>
+            <input id="inputGhToken" type="password" value="${localStorage.getItem('pickle_gh_token') || ''}" placeholder="github_pat_..." class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2 text-xs focus:outline-none focus:border-zinc-900">
+          </div>
         </div>
       `);
     }
@@ -192,6 +199,9 @@
       if (!val.startsWith("http")) return alert("Introduce una URL válida");
       state.apiUrl = val;
       localStorage.setItem("pickle_api_url", val);
+      const ghTok = document.getElementById("inputGhToken")?.value.trim() || "";
+      if (ghTok) localStorage.setItem("pickle_gh_token", ghTok);
+      else localStorage.removeItem("pickle_gh_token");
       closeModal();
       loadAllData();
     }
@@ -241,6 +251,35 @@
       } catch (err) {
         document.getElementById("syncStatus").textContent = "Error al guardar";
         return null;
+      }
+    }
+    async function lanzarScraperGithub() {
+      const token = localStorage.getItem("pickle_gh_token") || "";
+      if (!token) {
+        openConfigModal();
+        return;
+      }
+      const syncEl = document.getElementById("syncStatus");
+      syncEl.textContent = "Lanzando robot en GitHub...";
+      try {
+        // Asegúrate de que el nombre del .yml coincida con el tuyo en .github/workflows/
+        const url = "https://api.github.com/repos/ch21-cyber/motor-precios/actions/workflows/actualizar_precios.yml/dispatches";
+        const res = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${token}`,
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ ref: "main" })
+        });
+        if (res.status === 204) {
+          syncEl.textContent = "⚡ Robot lanzado. Espera ~1-2 min y pulsa 🔄";
+        } else {
+          syncEl.textContent = `Error GitHub (${res.status}) · Revisa nombre del .yml o token`;
+        }
+      } catch (e) {
+        syncEl.textContent = "No se pudo conectar con GitHub";
       }
     }
 
