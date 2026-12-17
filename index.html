@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#fcf8f5" />
   <title>Despensa & Menú</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -20,6 +21,11 @@
       color: #18181b;
       padding-bottom: 92px;
     }
+    @media (min-width: 768px) {
+      body {
+        padding-bottom: 40px;
+      }
+    }
     .no-scrollbar::-webkit-scrollbar {
       display: none;
     }
@@ -29,8 +35,8 @@
     }
     .glass {
       background: rgba(255, 255, 255, 0.82);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       border: 1px solid rgba(24, 24, 27, 0.06);
     }
     .tab-active {
@@ -40,27 +46,54 @@
     .tab-inactive {
       color: #a1a1aa;
     }
+    .desk-tab-active {
+      background: #18181b;
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .desk-tab-inactive {
+      color: #52525b;
+    }
+    .desk-tab-inactive:hover {
+      background: rgba(24, 24, 27, 0.05);
+      color: #18181b;
+    }
+    #toastBox {
+      transition: opacity 0.22s ease, transform 0.22s ease;
+    }
   </style>
 </head>
 <body class="antialiased selection:bg-zinc-900 selection:text-white">
 
   <!-- HEADER -->
   <header class="sticky top-0 z-30 bg-[#fcf8f5]/85 backdrop-blur-md border-b border-zinc-200/70 px-4 py-3">
-    <div class="max-w-2xl mx-auto flex items-center justify-between">
-      <div>
-        <h1 id="pageTitle" class="text-lg font-bold tracking-tight text-zinc-900">Menú Semanal</h1>
-        <p id="syncStatus" class="text-[11px] text-zinc-500">Conectando con Google Sheets...</p>
+    <div class="max-w-5xl mx-auto flex items-center justify-between gap-3">
+      <div class="min-w-0">
+        <h1 id="pageTitle" class="text-lg font-bold tracking-tight text-zinc-900 truncate">Menú Semanal</h1>
+        <p id="syncStatus" class="text-[11px] text-zinc-500 truncate">Conectando con Google Sheets...</p>
       </div>
-      <div class="flex items-center gap-2">
-        <button onclick="loadAllData(true)" title="Sincronizar" class="p-2.5 rounded-2xl glass text-zinc-700 active:scale-95 transition">
+
+      <!-- NAVEGACIÓN ESCRITORIO (md+) -->
+      <nav class="hidden md:flex items-center gap-1 p-1 rounded-2xl glass">
+        <button onclick="switchTab('menu')" id="desk-nav-menu" class="desk-tab-active px-3.5 py-1.5 rounded-xl text-xs transition">Menú</button>
+        <button onclick="switchTab('recetas')" id="desk-nav-recetas" class="desk-tab-inactive px-3.5 py-1.5 rounded-xl text-xs transition">Recetas</button>
+        <button onclick="switchTab('compra')" id="desk-nav-compra" class="desk-tab-inactive px-3.5 py-1.5 rounded-xl text-xs transition flex items-center gap-1.5">
+          <span>Compra</span>
+          <span id="deskBadgeCompra" class="hidden px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-bold leading-none">0</span>
+        </button>
+        <button onclick="switchTab('precios')" id="desk-nav-precios" class="desk-tab-inactive px-3.5 py-1.5 rounded-xl text-xs transition">Precios</button>
+      </nav>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <button onclick="loadAllData(true)" title="Sincronizar" class="w-9 h-9 flex items-center justify-center rounded-2xl glass text-zinc-700 active:scale-95 transition">
           <svg id="syncIcon" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
           </svg>
         </button>
-        <button onclick="lanzarScraperGithub()" title="Actualizar precios (GitHub Actions)" class="p-2.5 rounded-2xl glass text-zinc-700 active:scale-95 transition">
+        <button onclick="lanzarScraperGithub()" title="Actualizar precios (GitHub Actions)" class="w-9 h-9 flex items-center justify-center rounded-2xl glass text-zinc-700 text-sm active:scale-95 transition">
           ⚡
         </button>
-        <button onclick="openConfigModal()" title="Configurar URL" class="p-2.5 rounded-2xl glass text-zinc-700 active:scale-95 transition">
+        <button onclick="openConfigModal()" title="Configurar URL" class="w-9 h-9 flex items-center justify-center rounded-2xl glass text-zinc-700 active:scale-95 transition">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
             <circle cx="12" cy="12" r="3"/>
@@ -71,11 +104,11 @@
   </header>
 
   <!-- CONTENIDO PRINCIPAL -->
-  <main class="max-w-2xl mx-auto px-4 pt-4">
+  <main class="max-w-5xl mx-auto px-4 pt-4">
 
     <!-- VISTA 1: MENÚ SEMANAL -->
     <section id="view-menu" class="space-y-4">
-      <div class="glass rounded-3xl p-4 flex items-center justify-between gap-3">
+      <div class="glass rounded-3xl p-4 md:p-5 flex items-center justify-between gap-3">
         <div id="menuSummaryBox">
           <span class="text-[11px] font-medium text-zinc-500 block">Presupuesto semanal</span>
           <span id="menuTotalCost" class="text-2xl font-bold tracking-tight text-zinc-900">0,00 €</span>
@@ -84,7 +117,8 @@
           ⚡ Elegir rápido
         </button>
       </div>
-      <div id="menuDaysContainer" class="space-y-3"></div>
+      <div id="menuPillsContainer" class="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar"></div>
+      <div id="menuDaysContainer" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
     </section>
 
     <!-- VISTA 2: RECETAS -->
@@ -93,47 +127,89 @@
         <input id="searchReceta" type="text" oninput="renderRecetas()" placeholder="Buscar receta..." class="flex-1 glass rounded-2xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
         <button onclick="openNewRecetaModal()" class="px-4 py-2.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold active:scale-95 transition">+ Nueva</button>
       </div>
-      <div id="recetasList" class="space-y-2.5"></div>
+      <div id="recetasList" class="grid grid-cols-1 md:grid-cols-2 gap-2.5"></div>
     </section>
 
     <!-- VISTA 3: COMPRA -->
-    <section id="view-compra" class="hidden space-y-4">
-      <div class="glass rounded-3xl p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">Comparativa cesta semanal</span>
-          <button onclick="clearCheckedItems()" class="text-xs text-zinc-500 underline">Limpiar tachados</button>
+    <section id="view-compra" class="hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <!-- Columna izquierda / fija en escritorio -->
+        <div class="lg:col-span-5 lg:sticky lg:top-20 space-y-3">
+          <div class="glass rounded-3xl p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">Comparativa cesta</span>
+              <button onclick="clearCheckedItems()" class="text-xs text-zinc-500 hover:text-zinc-900 underline">Limpiar tachados</button>
+            </div>
+            <div id="superTotalsGrid" class="grid grid-cols-3 gap-2 text-center"></div>
+
+            <!-- Barra de progreso de compra -->
+            <div id="compraProgressBox" class="pt-1 space-y-1.5 hidden">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="text-zinc-500">Progreso de compra</span>
+                <span id="compraProgressText" class="font-semibold text-zinc-800">0/0</span>
+              </div>
+              <div class="w-full h-1.5 bg-zinc-200/80 rounded-full overflow-hidden">
+                <div id="compraProgressBar" class="h-full bg-emerald-500 rounded-full transition-all" style="width:0%"></div>
+              </div>
+            </div>
+
+            <!-- Selector de modo: Todo en 1 vs Repartir óptimo -->
+            <div class="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#fcf8f5] border border-zinc-200/70">
+              <button type="button" id="modeBtnTodo" onclick="setCompraMode('todo')" class="py-1.5 rounded-xl text-[11px] font-semibold transition bg-zinc-900 text-white">Todo en 1 súper</button>
+              <button type="button" id="modeBtnOptimo" onclick="setCompraMode('optimo')" class="py-1.5 rounded-xl text-[11px] font-semibold transition text-zinc-600">Repartir óptimo</button>
+            </div>
+
+            <!-- Badge ahorro -->
+            <div id="compraAhorroBox" class="hidden rounded-2xl bg-emerald-50/90 border border-emerald-200/80 px-3 py-2 flex items-center justify-between gap-2">
+              <span class="text-[11px] text-emerald-800 font-medium">Ahorro repartiendo</span>
+              <span id="compraAhorroValor" class="text-xs font-bold text-emerald-700">-0,00 €</span>
+            </div>
+          </div>
+
+          <!-- Botón para abrir el selector visual -->
+          <button type="button" onclick="openAddCompraModal()" class="w-full glass rounded-3xl p-3.5 flex items-center justify-between text-left active:scale-[0.99] transition">
+            <div class="flex items-center gap-2.5 text-zinc-500 min-w-0">
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z"/>
+              </svg>
+              <span class="text-xs font-medium truncate">Buscar o añadir producto libre...</span>
+            </div>
+            <span class="px-3 py-1.5 rounded-xl bg-zinc-900 text-white text-[11px] font-semibold shrink-0">+ Añadir</span>
+          </button>
         </div>
-        <div id="superTotalsGrid" class="grid grid-cols-3 gap-2 text-center"></div>
+
+        <!-- Columna derecha: Lista -->
+        <div id="shoppingListContainer" class="lg:col-span-7 space-y-2.5"></div>
       </div>
-
-      <!-- Botón para abrir el selector visual -->
-      <button type="button" onclick="openAddCompraModal()" class="w-full glass rounded-3xl p-3.5 flex items-center justify-between text-left active:scale-[0.99] transition">
-        <div class="flex items-center gap-2.5 text-zinc-500">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z"/>
-          </svg>
-          <span class="text-xs font-medium">Buscar y añadir producto a la cesta...</span>
-        </div>
-        <span class="px-3 py-1.5 rounded-xl bg-zinc-900 text-white text-[11px] font-semibold">+ Añadir</span>
-      </button>
-
-      <div id="shoppingListContainer" class="space-y-2"></div>
     </section>
 
     <!-- VISTA 4: PRECIOS -->
-    <section id="view-precios" class="hidden space-y-4">
-      <form onsubmit="handleAddIngrediente(event)" class="glass rounded-3xl p-2 pl-4 flex gap-2 items-center">
-        <input id="newIngNombre" type="text" required placeholder="Añadir producto (ej. Pechuga pollo)..." class="flex-1 text-sm bg-transparent py-1.5 focus:outline-none">
-        <button type="submit" class="px-4 py-2.5 rounded-2xl bg-zinc-900 text-white text-xs font-semibold active:scale-95 transition">Añadir</button>
-      </form>
-      <input id="searchPrecio" type="text" oninput="renderPrecios()" placeholder="Filtrar despensa..." class="w-full glass rounded-2xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
-      <div id="preciosList" class="space-y-2.5"></div>
+    <section id="view-precios" class="hidden space-y-3.5">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        <form onsubmit="handleAddIngrediente(event)" class="glass rounded-3xl p-2 pl-4 flex gap-2 items-center">
+          <input id="newIngNombre" type="text" required placeholder="Nuevo producto en despensa..." class="flex-1 text-sm bg-transparent py-1.5 focus:outline-none min-w-0">
+          <button type="submit" class="px-4 py-2.5 rounded-2xl bg-zinc-900 text-white text-xs font-semibold active:scale-95 transition shrink-0">Añadir</button>
+        </form>
+        <div class="flex gap-2">
+          <input id="searchPrecio" type="text" oninput="renderPrecios()" placeholder="Filtrar despensa..." class="flex-1 min-w-0 glass rounded-2xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
+          <select id="sortPrecio" onchange="renderPrecios()" title="Ordenar" class="glass rounded-2xl px-3 py-2.5 text-xs font-medium text-zinc-700 focus:outline-none shrink-0">
+            <option value="nombre">A–Z</option>
+            <option value="ref">€/kg·L</option>
+            <option value="cesta">En cesta</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Chips de filtro -->
+      <div id="preciosFilterChips" class="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar"></div>
+
+      <div id="preciosList" class="grid grid-cols-1 md:grid-cols-2 gap-2.5"></div>
     </section>
 
   </main>
 
-  <!-- NAVEGACIÓN INFERIOR -->
-  <nav class="fixed bottom-0 inset-x-0 z-30 bg-white/85 backdrop-blur-lg border-t border-zinc-200/70 px-2 py-2.5">
+  <!-- NAVEGACIÓN INFERIOR (SOLO MÓVIL) -->
+  <nav class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/85 backdrop-blur-lg border-t border-zinc-200/70 px-2 py-2.5">
     <div class="max-w-2xl mx-auto grid grid-cols-4 gap-1 text-center">
       <button onclick="switchTab('menu')" id="nav-menu" class="tab-active flex flex-col items-center py-1 text-[11px] gap-1 transition">
         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -147,11 +223,12 @@
         </svg>
         <span>Recetas</span>
       </button>
-      <button onclick="switchTab('compra')" id="nav-compra" class="tab-inactive flex flex-col items-center py-1 text-[11px] gap-1 transition">
+      <button onclick="switchTab('compra')" id="nav-compra" class="tab-inactive relative flex flex-col items-center py-1 text-[11px] gap-1 transition">
         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/>
         </svg>
         <span>Compra</span>
+        <span id="mobBadgeCompra" class="hidden absolute top-0 right-[26%] px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[9px] font-bold leading-none">0</span>
       </button>
       <button onclick="switchTab('precios')" id="nav-precios" class="tab-inactive flex flex-col items-center py-1 text-[11px] gap-1 transition">
         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -162,14 +239,18 @@
     </div>
   </nav>
 
+  <!-- TOAST -->
+  <div id="toastBox" class="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[60] pointer-events-none opacity-0 translate-y-2 px-4 py-2 rounded-2xl bg-zinc-900 text-white text-xs font-medium whitespace-nowrap"></div>
+
   <!-- MODAL GENÉRICO -->
   <div id="modalBackdrop" onclick="if(event.target === this) closeModal()" class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs hidden items-end sm:items-center justify-center p-0 sm:p-4">
-    <div id="modalContent" class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[88vh] overflow-y-auto shadow-2xl"></div>
+    <div id="modalContent" class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[88vh] overflow-y-auto"></div>
   </div>
 
   <script>
     const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
     const TURNOS = ["Comida", "Cena"];
+    const FILTROS_PRECIOS = ["Todos", "Mercadona", "Alcampo", "Ahorramás", "En cesta", "Sin datos"];
 
     let state = {
       apiUrl: localStorage.getItem("pickle_api_url") || "",
@@ -179,10 +260,28 @@
       recetas: [],
       menu: [],
       checkedIds: JSON.parse(localStorage.getItem("pickle_checked") || "{}"),
-      extrasCompra: JSON.parse(localStorage.getItem("pickle_extras_compra") || "{}")
+      extrasCompra: JSON.parse(localStorage.getItem("pickle_extras_compra") || "{}"),
+      libresCompra: JSON.parse(localStorage.getItem("pickle_libres_compra") || "[]"),
+      compraMode: localStorage.getItem("pickle_compra_mode") || "todo",
+      precioFilter: "Todos"
     };
 
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById("toastBox");
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove("opacity-0", "translate-y-2");
+      el.classList.add("opacity-100", "translate-y-0");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.classList.remove("opacity-100", "translate-y-0");
+        el.classList.add("opacity-0", "translate-y-2");
+      }, 2100);
+    }
+
     window.addEventListener("DOMContentLoaded", () => {
+      applyCompraModeButtons();
       if (!state.apiUrl) openConfigModal();
       else loadAllData();
     });
@@ -198,11 +297,11 @@
             Pega aquí la URL de tu aplicación web de <b>Google Apps Script</b> (termina en <code>/exec</code>). Se guarda solo en este dispositivo.
           </p>
           <input id="inputApiUrl" type="url" value="${state.apiUrl}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-zinc-900">
-          <button onclick="saveApiUrl()" class="w-full py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold active:scale-95 transition">Guardar y conectar</button>
           <div class="pt-2 border-t border-zinc-200 space-y-2">
             <label class="text-xs font-semibold text-zinc-700 block">Token GitHub (para lanzar ⚡)</label>
             <input id="inputGhToken" type="password" value="${localStorage.getItem('pickle_gh_token') || ''}" placeholder="github_pat_..." class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2 text-xs focus:outline-none focus:border-zinc-900">
           </div>
+          <button onclick="saveApiUrl()" class="w-full py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold active:scale-95 transition">Guardar y conectar</button>
         </div>
       `);
     }
@@ -276,7 +375,6 @@
       const syncEl = document.getElementById("syncStatus");
       syncEl.textContent = "Lanzando robot en GitHub...";
       try {
-        // Asegúrate de que el nombre del .yml coincida con el tuyo en .github/workflows/
         const url = "https://api.github.com/repos/ch21-cyber/motor-precios/actions/workflows/actualizar_precios.yml/dispatches";
         const res = await fetch(url, {
           method: "POST",
@@ -289,6 +387,7 @@
         });
         if (res.status === 204) {
           syncEl.textContent = "⚡ Robot lanzado. Espera ~1-2 min y pulsa 🔄";
+          showToast("⚡ Robot lanzado en GitHub");
         } else {
           syncEl.textContent = `Error GitHub (${res.status}) · Revisa nombre del .yml o token`;
         }
@@ -306,6 +405,14 @@
       return String(str || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
     }
 
+    function escHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
     function formatEur(num) {
       if (num === null || num === undefined || num === "") return "-";
       const n = Number(String(num).replace("€", "").replace(/\s/g, "").replace(",", "."));
@@ -315,12 +422,10 @@
     function extraerFormato(texto) {
       if (!texto) return "";
       const t = String(texto);
-      // Packs tipo "3 x 200 g", "6x1 L"
       const mPack = t.match(/(\d+)\s*[x×]\s*(\d+[.,]?\d*)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml|ud|uds)\b/i);
       if (mPack) {
         return `${mPack[1]}×${mPack[2].replace(".", ",")} ${mPack[3].toLowerCase() === "l" ? "L" : mPack[3].toLowerCase()}`;
       }
-      // Peso o volumen individual tipo "150 g", "1 kg", "750 ml"
       const m = t.match(/(\d+[.,]?\d*)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml|uds?|unidades?|latas?|sobres?|paquetes?)\b/i);
       if (m) {
         let uni = m[2].toLowerCase();
@@ -355,7 +460,6 @@
         if (ganador === "Alcampo" && p.img_alcampo) return p.img_alcampo;
         if (ganador === "Ahorramás" && p.img_ahorramas) return p.img_ahorramas;
 
-        // Fallback si el más barato no tiene imagen guardada
         if (p.img_mercadona) return p.img_mercadona;
         if (p.img_alcampo) return p.img_alcampo;
         if (p.img_ahorramas) return p.img_ahorramas;
@@ -401,35 +505,53 @@
       document.getElementById("pageTitle").textContent = titles[tab];
       ["menu", "recetas", "compra", "precios"].forEach(t => {
         document.getElementById(`view-${t}`).classList.toggle("hidden", t !== tab);
-        const nav = document.getElementById(`nav-${t}`);
-        nav.classList.toggle("tab-active", t === tab);
-        nav.classList.toggle("tab-inactive", t !== tab);
+        const mobNav = document.getElementById(`nav-${t}`);
+        if (mobNav) {
+          mobNav.classList.toggle("tab-active", t === tab);
+          mobNav.classList.toggle("tab-inactive", t !== tab);
+        }
+        const deskNav = document.getElementById(`desk-nav-${t}`);
+        if (deskNav) {
+          deskNav.classList.toggle("desk-tab-active", t === tab);
+          deskNav.classList.toggle("desk-tab-inactive", t !== tab);
+        }
+      });
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function updateCompraBadges(pendingCount) {
+      ["mobBadgeCompra", "deskBadgeCompra"].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (pendingCount > 0) {
+          el.textContent = pendingCount;
+          el.classList.remove("hidden");
+        } else {
+          el.classList.add("hidden");
+        }
       });
     }
 
     // --- VISTA 1: MENÚ SEMANAL ---
     function renderMenu() {
-      const container = document.getElementById("menuDaysContainer");
+      const pillsContainer = document.getElementById("menuPillsContainer");
+      const daysContainer = document.getElementById("menuDaysContainer");
       let costeSemana = 0;
       let asignados = 0;
       const totalSlots = DIAS.length * TURNOS.length;
 
-      const pillsHtml = `
-        <div class="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-          ${DIAS.map(d => {
-            const count = state.menu.filter(m => m.dia === d).length;
-            return `
-              <a href="#dia-${d}" class="shrink-0 px-3 py-1.5 rounded-full text-xs font-medium border transition ${
-                count > 0
-                  ? "bg-zinc-900 text-white border-zinc-900"
-                  : "bg-white/80 text-zinc-500 border-zinc-200/80"
-              }">${d.slice(0, 3)}${count > 0 ? ` · ${count}` : ""}</a>
-            `;
-          }).join("")}
-        </div>
-      `;
+      pillsContainer.innerHTML = DIAS.map(d => {
+        const count = state.menu.filter(m => m.dia === d).length;
+        return `
+          <a href="#dia-${d}" class="shrink-0 px-3 py-1.5 rounded-full text-xs font-medium border transition ${
+            count > 0
+              ? "bg-zinc-900 text-white border-zinc-900"
+              : "bg-white/80 text-zinc-500 border-zinc-200/80"
+          }">${d.slice(0, 3)}${count > 0 ? ` · ${count}` : ""}</a>
+        `;
+      }).join("");
 
-      const daysHtml = DIAS.map(dia => {
+      daysContainer.innerHTML = DIAS.map(dia => {
         const slotsHtml = TURNOS.map(turno => {
           const entry = state.menu.find(m => m.dia === dia && m.turno === turno);
           const receta = entry ? state.recetas.find(r => String(r.id) === String(entry.receta_id)) : null;
@@ -444,12 +566,12 @@
             costeSemana += coste;
             return `
               <div class="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200/60">
-                <div onclick="openRecetaDetail('${receta.id}', ${entry.raciones})" class="cursor-pointer flex-1 min-w-0">
+                <div onclick="openRecetaDetail('${escAttr(receta.id)}', ${entry.raciones})" class="cursor-pointer flex-1 min-w-0">
                   <div class="flex items-center gap-1.5 mb-1">
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badgeStyle}">${esComida ? "☀️ Comida" : "🌙 Cena"}</span>
                     <span class="text-[10px] text-zinc-400">${entry.raciones} rac. · ${receta.tiempo_min || 20} min</span>
                   </div>
-                  <p class="text-sm font-semibold text-zinc-900 truncate">${receta.nombre}</p>
+                  <p class="text-sm font-semibold text-zinc-900 truncate">${escHtml(receta.nombre)}</p>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
                   <span class="text-xs font-bold text-zinc-900 bg-white px-2.5 py-1 rounded-xl border border-zinc-200/70">${formatEur(coste)}</span>
@@ -485,27 +607,25 @@
       if (summaryBox) {
         summaryBox.innerHTML = `
           <span class="text-[11px] font-medium text-zinc-500 block">Presupuesto semanal (${asignados}/${totalSlots} comidas)</span>
-          <div class="flex items-baseline gap-2">
+          <div class="flex items-baseline gap-2 flex-wrap">
             <span id="menuTotalCost" class="text-2xl font-bold tracking-tight text-zinc-900">${costeSemana.toFixed(2).replace(".", ",")} €</span>
             <span class="text-[11px] text-zinc-400">~${media.toFixed(2).replace(".", ",")} €/plato</span>
           </div>
-          <div class="w-40 h-1.5 bg-zinc-200/80 rounded-full mt-2 overflow-hidden">
+          <div class="w-44 h-1.5 bg-zinc-200/80 rounded-full mt-2 overflow-hidden">
             <div class="h-full bg-zinc-900 rounded-full transition-all" style="width:${pct}%"></div>
           </div>
         `;
       }
-
-      container.innerHTML = pillsHtml + daysHtml;
     }
 
     function openSelectRecetaForSlot(dia, turno) {
       const list = state.recetas.map(r => `
-        <button onclick="assignMenuSlot('${dia}', '${turno}', '${r.id}', ${r.raciones || 2})" class="w-full text-left p-3.5 rounded-2xl border border-zinc-200 hover:border-zinc-900 bg-[#fcf8f5]/60 flex justify-between items-center transition">
-          <div>
-            <p class="text-sm font-semibold text-zinc-900">${r.nombre}</p>
+        <button onclick="assignMenuSlot('${dia}', '${turno}', '${escAttr(r.id)}', ${r.raciones || 2})" class="w-full text-left p-3.5 rounded-2xl border border-zinc-200 hover:border-zinc-900 bg-[#fcf8f5]/60 flex justify-between items-center transition">
+          <div class="min-w-0 pr-2">
+            <p class="text-sm font-semibold text-zinc-900 truncate">${escHtml(r.nombre)}</p>
             <p class="text-xs text-zinc-500 mt-0.5">${r.tiempo_min || 20} min · ${r.raciones || 2} raciones</p>
           </div>
-          <span class="text-xs font-bold text-zinc-900 bg-white px-2.5 py-1 rounded-xl border border-zinc-200">${formatEur(calcularCosteReceta(r))}</span>
+          <span class="text-xs font-bold text-zinc-900 bg-white px-2.5 py-1 rounded-xl border border-zinc-200 shrink-0">${formatEur(calcularCosteReceta(r))}</span>
         </button>
       `).join("");
 
@@ -527,6 +647,7 @@
       renderAll();
       await apiPost({ action: "save_menu", items: state.menu });
       document.getElementById("syncStatus").textContent = "Menú guardado";
+      showToast(`Añadido al ${dia} (${turno})`);
     }
 
     async function removeMenuSlot(dia, turno) {
@@ -560,18 +681,18 @@
           </div>
           <div class="border border-zinc-200 rounded-3xl p-5 bg-[#fcf8f5] space-y-3">
             <div class="flex justify-between items-start">
-              <span class="px-2.5 py-0.5 rounded-full bg-white border border-zinc-200 text-[11px] font-medium">${r.categoria || "Plato"}</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-white border border-zinc-200 text-[11px] font-medium">${escHtml(r.categoria || "Plato")}</span>
               <span class="text-sm font-bold text-zinc-900">${formatEur(coste)}</span>
             </div>
-            <h3 class="text-lg font-bold text-zinc-900">${r.nombre}</h3>
+            <h3 class="text-lg font-bold text-zinc-900">${escHtml(r.nombre)}</h3>
             <p class="text-xs text-zinc-500">⏱ ${r.tiempo_min || 20} min · 👥 ${r.raciones || 2} raciones</p>
             <div class="pt-2 border-t border-zinc-200/80 space-y-1">
-              ${(r.ingredientes || []).map(i => `<p class="text-xs text-zinc-700">• ${i.nombre} (${i.nota || i.cantidad})</p>`).join("")}
+              ${(r.ingredientes || []).map(i => `<p class="text-xs text-zinc-700">• ${escHtml(i.nombre)} (${escHtml(i.nota || i.cantidad)})</p>`).join("")}
             </div>
           </div>
           <div class="grid grid-cols-2 gap-2.5">
             <button onclick="deckIndex++; renderDeckCard();" class="py-3 rounded-2xl border border-zinc-300 text-sm font-medium text-zinc-700">Saltar ➔</button>
-            <button onclick="assignMenuSlot('${nextSlot.d}', '${nextSlot.t}', '${r.id}', ${r.raciones || 2})" class="py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Poner ${nextSlot.d.slice(0, 3)} (${nextSlot.t})</button>
+            <button onclick="assignMenuSlot('${nextSlot.d}', '${nextSlot.t}', '${escAttr(r.id)}', ${r.raciones || 2})" class="py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Poner ${nextSlot.d.slice(0, 3)} (${nextSlot.t})</button>
           </div>
         </div>
       `);
@@ -582,17 +703,17 @@
       const q = (document.getElementById("searchReceta").value || "").toLowerCase();
       const filtered = state.recetas.filter(r => r.nombre.toLowerCase().includes(q));
       document.getElementById("recetasList").innerHTML = filtered.map(r => `
-        <div onclick="openRecetaDetail('${r.id}')" class="glass rounded-3xl p-4 flex justify-between items-center cursor-pointer active:scale-[0.99] transition">
-          <div>
-            <h3 class="text-sm font-bold text-zinc-900">${r.nombre}</h3>
-            <p class="text-xs text-zinc-500 mt-0.5">${r.categoria || "Comida"} · ${r.tiempo_min || 20} min · ${r.raciones || 2} rac.</p>
+        <div onclick="openRecetaDetail('${escAttr(r.id)}')" class="glass rounded-3xl p-4 flex justify-between items-center cursor-pointer active:scale-[0.99] hover:border-zinc-300 transition">
+          <div class="min-w-0 pr-3">
+            <h3 class="text-sm font-bold text-zinc-900 truncate">${escHtml(r.nombre)}</h3>
+            <p class="text-xs text-zinc-500 mt-0.5">${escHtml(r.categoria || "Comida")} · ${r.tiempo_min || 20} min · ${r.raciones || 2} rac.</p>
           </div>
-          <div class="text-right">
+          <div class="text-right shrink-0">
             <span class="text-sm font-bold text-zinc-900 block">${formatEur(calcularCosteReceta(r))}</span>
             <span class="text-[10px] text-zinc-400">coste est.</span>
           </div>
         </div>
-      `).join("") || `<p class="text-xs text-zinc-500 text-center py-6">No hay recetas.</p>`;
+      `).join("") || `<p class="text-xs text-zinc-500 text-center py-6 md:col-span-2">No hay recetas.</p>`;
     }
 
     function openRecetaDetail(id, customRaciones = null) {
@@ -604,21 +725,21 @@
 
       const ingHtml = (r.ingredientes || []).map(i => `
         <li class="flex justify-between py-2 border-b border-zinc-100 text-xs">
-          <span class="font-medium text-zinc-800">${i.nombre}</span>
-          <span class="text-zinc-500">${+(Number(i.cantidad) * factor).toFixed(2)} ${i.unidad || "ud"} ${i.nota ? `(${i.nota})` : ""}</span>
+          <span class="font-medium text-zinc-800">${escHtml(i.nombre)}</span>
+          <span class="text-zinc-500">${+(Number(i.cantidad) * factor).toFixed(2)} ${escHtml(i.unidad || "ud")} ${i.nota ? `(${escHtml(i.nota)})` : ""}</span>
         </li>
       `).join("");
 
       const pasosHtml = String(r.pasos || "").split("\n").filter(Boolean).map(p => `
-        <p class="text-xs text-zinc-700 leading-relaxed bg-[#fcf8f5] p-3 rounded-2xl border border-zinc-200/70">${p}</p>
+        <p class="text-xs text-zinc-700 leading-relaxed bg-[#fcf8f5] p-3 rounded-2xl border border-zinc-200/70">${escHtml(p)}</p>
       `).join("");
 
       openModal(`
         <div class="space-y-4">
           <div class="flex justify-between items-start gap-2">
             <div>
-              <span class="text-[11px] font-medium text-zinc-400 uppercase">${r.categoria || "Receta"} · ${r.tiempo_min || 20} min</span>
-              <h2 class="text-lg font-bold text-zinc-900">${r.nombre}</h2>
+              <span class="text-[11px] font-medium text-zinc-400 uppercase">${escHtml(r.categoria || "Receta")} · ${r.tiempo_min || 20} min</span>
+              <h2 class="text-lg font-bold text-zinc-900">${escHtml(r.nombre)}</h2>
             </div>
             <button onclick="closeModal()" class="text-zinc-400 text-sm p-1">✕</button>
           </div>
@@ -627,7 +748,7 @@
               <span class="text-xs text-zinc-500">Raciones:</span>
               <div class="flex gap-1">
                 ${[1, 2, 4].map(n => `
-                  <button onclick="openRecetaDetail('${r.id}', ${n})" class="w-7 h-7 rounded-xl text-xs font-semibold ${activeRac === n ? 'bg-zinc-900 text-white' : 'bg-white border border-zinc-200 text-zinc-700'}">${n}</button>
+                  <button onclick="openRecetaDetail('${escAttr(r.id)}', ${n})" class="w-7 h-7 rounded-xl text-xs font-semibold ${activeRac === n ? 'bg-zinc-900 text-white' : 'bg-white border border-zinc-200 text-zinc-700'}">${n}</button>
                 `).join("")}
               </div>
             </div>
@@ -642,7 +763,7 @@
             <div class="space-y-2">${pasosHtml || '<p class="text-xs text-zinc-400">Sin pasos.</p>'}</div>
           </div>
           <div class="pt-2 flex justify-between items-center">
-            <button onclick="deleteReceta('${r.id}')" class="text-xs text-red-500 font-medium">Eliminar</button>
+            <button onclick="deleteReceta('${escAttr(r.id)}')" class="text-xs text-red-500 font-medium">Eliminar</button>
             <button onclick="closeModal()" class="px-5 py-2.5 rounded-2xl bg-zinc-900 text-white text-xs font-semibold">Listo</button>
           </div>
         </div>
@@ -652,7 +773,7 @@
     let tempRecetaIngs = [];
     function openNewRecetaModal() {
       tempRecetaIngs = [];
-      const options = state.ingredientes.map(i => `<option value="${i.id}">${i.nombre}</option>`).join("");
+      const options = state.ingredientes.map(i => `<option value="${escAttr(i.id)}">${escHtml(i.nombre)}</option>`).join("");
       openModal(`
         <div class="space-y-3">
           <div class="flex justify-between items-center">
@@ -672,7 +793,7 @@
           <div class="border border-zinc-200 rounded-2xl p-3 space-y-2 bg-[#fcf8f5]">
             <span class="text-[11px] font-semibold text-zinc-500 block">Ingredientes:</span>
             <div class="flex gap-1.5">
-              <select id="selIngAdd" class="flex-1 border border-zinc-200 rounded-xl px-2 py-2 text-xs bg-white">${options}</select>
+              <select id="selIngAdd" class="flex-1 min-w-0 border border-zinc-200 rounded-xl px-2 py-2 text-xs bg-white">${options}</select>
               <input id="cantIngAdd" type="number" step="0.1" value="1" class="w-16 border border-zinc-200 rounded-xl px-2 py-2 text-xs bg-white">
               <button type="button" onclick="addTempIng()" class="px-3 py-2 rounded-xl bg-zinc-900 text-white text-xs font-semibold">+</button>
             </div>
@@ -692,7 +813,7 @@
       tempRecetaIngs.push({ ing_id: sel.value, nombre, cantidad: cant, unidad: "envase" });
       document.getElementById("tempIngList").innerHTML = tempRecetaIngs.map((x, idx) => `
         <div class="flex justify-between items-center text-xs bg-white px-3 py-2 rounded-xl border border-zinc-200">
-          <span>${x.nombre} (x${x.cantidad})</span>
+          <span>${escHtml(x.nombre)} (x${x.cantidad})</span>
           <button onclick="tempRecetaIngs.splice(${idx},1); this.parentElement.remove()" class="text-red-500">✕</button>
         </div>
       `).join("");
@@ -712,6 +833,7 @@
         pasos: document.getElementById("recPasos").value
       });
       await loadAllData();
+      showToast("Receta guardada");
     }
 
     async function deleteReceta(id) {
@@ -722,18 +844,38 @@
     }
 
     // --- VISTA 3: LISTA DE LA COMPRA ---
+    function setCompraMode(mode) {
+      state.compraMode = mode;
+      localStorage.setItem("pickle_compra_mode", mode);
+      applyCompraModeButtons();
+      renderCompra();
+    }
+
+    function applyCompraModeButtons() {
+      const btnTodo = document.getElementById("modeBtnTodo");
+      const btnOpt = document.getElementById("modeBtnOptimo");
+      if (!btnTodo || !btnOpt) return;
+      if (state.compraMode === "optimo") {
+        btnOpt.className = "py-1.5 rounded-xl text-[11px] font-semibold transition bg-zinc-900 text-white";
+        btnTodo.className = "py-1.5 rounded-xl text-[11px] font-semibold transition text-zinc-600";
+      } else {
+        btnTodo.className = "py-1.5 rounded-xl text-[11px] font-semibold transition bg-zinc-900 text-white";
+        btnOpt.className = "py-1.5 rounded-xl text-[11px] font-semibold transition text-zinc-600";
+      }
+    }
+
     function openAddCompraModal() {
       openModal(`
         <div class="space-y-3">
           <div class="flex items-center justify-between">
             <div>
               <h2 class="text-base font-bold text-zinc-900">Añadir a la compra</h2>
-              <p class="text-[11px] text-zinc-500">Toca + para sumar envases sin cerrar</p>
+              <p class="text-[11px] text-zinc-500">Toca + para sumar o escribe un artículo libre</p>
             </div>
-            <button onclick="closeModal()" class="text-zinc-400 text-sm px-1">Listo</button>
+            <button onclick="closeModal()" class="text-zinc-900 font-semibold text-xs px-3 py-1.5 rounded-xl bg-zinc-100">Listo</button>
           </div>
 
-          <input id="searchAddCompra" type="text" oninput="renderAddCompraList()" placeholder="Buscar producto (ej. leche, café, queso)..." class="w-full border border-zinc-200 bg-[#fcf8f5] rounded-2xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-zinc-900">
+          <input id="searchAddCompra" type="text" oninput="renderAddCompraList()" placeholder="Buscar producto o escribir uno libre..." class="w-full border border-zinc-200 bg-[#fcf8f5] rounded-2xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-zinc-900">
 
           <div id="addCompraList" class="space-y-2 max-h-[55vh] overflow-y-auto pr-0.5"></div>
         </div>
@@ -745,10 +887,21 @@
     function renderAddCompraList() {
       const container = document.getElementById("addCompraList");
       if (!container) return;
-      const q = (document.getElementById("searchAddCompra")?.value || "").toLowerCase().trim();
+      const rawQ = (document.getElementById("searchAddCompra")?.value || "").trim();
+      const q = rawQ.toLowerCase();
       const filtrados = state.ingredientes.filter(i => i.nombre.toLowerCase().includes(q));
 
-      container.innerHTML = filtrados.map(ing => {
+      const libreHtml = rawQ.length >= 2 ? `
+        <button type="button" onclick="addLibreCompra('${escAttr(rawQ)}')" class="w-full flex items-center justify-between gap-2 p-3 rounded-2xl border border-dashed border-zinc-400 bg-[#fcf8f5] hover:border-zinc-900 text-left transition">
+          <div class="min-w-0">
+            <p class="text-xs font-semibold text-zinc-900 truncate">Añadir «${escHtml(rawQ)}»</p>
+            <p class="text-[10px] text-zinc-500">Como artículo libre (sin comparar precio)</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-xl bg-zinc-900 text-white text-[11px] font-semibold shrink-0">+ Libre</span>
+        </button>
+      ` : "";
+
+      const listHtml = filtrados.map(ing => {
         const p = getPrecioObj(ing.id);
         const img = getBestImage(p, ing.id);
         const qty = state.extrasCompra[ing.id] || 0;
@@ -763,7 +916,7 @@
                 ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-10 h-10 object-contain rounded-xl bg-[#fcf8f5] border border-zinc-100 shrink-0">`
                 : `<div class="w-10 h-10 rounded-xl bg-zinc-100 flex items-center justify-center text-zinc-400 text-xs shrink-0">🛒</div>`}
               <div class="min-w-0">
-                <p class="text-xs font-semibold text-zinc-900 truncate">${ing.nombre}</p>
+                <p class="text-xs font-semibold text-zinc-900 truncate">${escHtml(ing.nombre)}</p>
                 <p class="text-[11px] text-zinc-500">
                   ${minPack > 0 ? `<b>${formatEur(minPack)}</b> · ${ganador}` : 'Sin precio aún'}
                 </p>
@@ -779,17 +932,53 @@
             </div>
           </div>
         `;
-      }).join("") || `<p class="text-xs text-zinc-400 text-center py-6">No hay coincidencias en tu despensa.</p>`;
+      }).join("");
+
+      container.innerHTML = libreHtml + (listHtml || (!libreHtml ? `<p class="text-xs text-zinc-400 text-center py-6">No hay coincidencias en tu despensa.</p>` : ""));
+    }
+
+    function addLibreCompra(nombre) {
+      const clean = String(nombre || "").trim();
+      if (!clean) return;
+      const existente = state.libresCompra.find(x => x.nombre.toLowerCase() === clean.toLowerCase());
+      if (existente) existente.qty += 1;
+      else state.libresCompra.push({ id: "lib_" + Date.now(), nombre: clean, qty: 1 });
+      localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
+      const input = document.getElementById("searchAddCompra");
+      if (input) input.value = "";
+      renderCompra();
+      renderAddCompraList();
+      showToast(`Añadido: ${clean}`);
+    }
+
+    function changeLibreQty(event, id, delta) {
+      event.stopPropagation();
+      const idx = state.libresCompra.findIndex(x => x.id === id);
+      if (idx === -1) return;
+      const next = state.libresCompra[idx].qty + delta;
+      if (next <= 0) {
+        delete state.checkedIds[id];
+        localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds));
+        state.libresCompra.splice(idx, 1);
+      } else {
+        state.libresCompra[idx].qty = next;
+      }
+      localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
+      renderCompra();
     }
 
     function quickExtra(ingId, delta) {
       const next = (state.extrasCompra[ingId] || 0) + delta;
-      if (next <= 0) delete state.extrasCompra[ingId];
-      else state.extrasCompra[ingId] = next;
+      if (next <= 0) {
+        delete state.extrasCompra[ingId];
+      } else {
+        state.extrasCompra[ingId] = next;
+      }
       localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra));
       renderCompra();
       renderPrecios();
       renderAddCompraList();
+      if (delta > 0) showToast("Añadido a la cesta");
     }
 
     function changeExtraQty(event, ingId, delta) {
@@ -802,10 +991,66 @@
       renderPrecios();
     }
 
+    function renderCompraItemCard(item) {
+      if (item.esLibre) {
+        const checked = !!state.checkedIds[item.id];
+        return `
+          <div onclick="toggleCheckItem('${escAttr(item.id)}')" class="glass rounded-3xl p-3 flex items-center justify-between gap-2 cursor-pointer transition ${checked ? 'opacity-45' : ''}">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${checked ? 'bg-zinc-900 border-zinc-900 text-white' : 'border-zinc-300 bg-white'}">${checked ? '✓' : ''}</div>
+              <div class="w-9 h-9 rounded-xl bg-zinc-100 flex items-center justify-center text-zinc-500 text-xs shrink-0">📝</div>
+              <div class="min-w-0">
+                <p class="text-sm font-medium truncate ${checked ? 'line-through text-zinc-400' : 'text-zinc-900'}">${escHtml(item.nombre)}</p>
+                <p class="text-[11px] text-zinc-500">Artículo libre · ${item.qty} ud.</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
+              <button onclick="changeLibreQty(event, '${escAttr(item.id)}', -1)" class="w-6 h-6 rounded-lg bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700">-</button>
+              <span class="text-[11px] font-semibold w-4 text-center">${item.qty}</span>
+              <button onclick="changeLibreQty(event, '${escAttr(item.id)}', 1)" class="w-6 h-6 rounded-lg bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700">+</button>
+            </div>
+          </div>
+        `;
+      }
+
+      const p = getPrecioObj(item.ing_id);
+      const img = getBestImage(p, item.ing_id);
+      const envases = Math.ceil(item.cantidad) + item.extra;
+      const pm = p ? toNum(p.precio_mercadona) : 0;
+      const pa = p ? toNum(p.precio_alcampo) : 0;
+      const ph = p ? toNum(p.precio_ahorramas) : 0;
+      const checked = !!state.checkedIds[item.ing_id];
+      const minPack = Math.min(...[pm, pa, ph].filter(x => x > 0)) || 0;
+
+      const controlesExtra = item.extra > 0 ? `
+        <div class="flex items-center gap-1 mr-1" onclick="event.stopPropagation()">
+          <button onclick="changeExtraQty(event, '${escAttr(item.ing_id)}', -1)" class="w-6 h-6 rounded-lg bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700">-</button>
+          <span class="text-[11px] font-semibold w-4 text-center">${item.extra}</span>
+          <button onclick="changeExtraQty(event, '${escAttr(item.ing_id)}', 1)" class="w-6 h-6 rounded-lg bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700">+</button>
+        </div>
+      ` : "";
+
+      return `
+        <div onclick="toggleCheckItem('${escAttr(item.ing_id)}')" class="glass rounded-3xl p-3 flex items-center justify-between gap-2 cursor-pointer transition ${checked ? 'opacity-45' : ''}">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${checked ? 'bg-zinc-900 border-zinc-900 text-white' : 'border-zinc-300 bg-white'}">${checked ? '✓' : ''}</div>
+            ${img ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-9 h-9 object-contain rounded-xl bg-white border border-zinc-100 shrink-0">` : ''}
+            <div class="min-w-0">
+              <p class="text-sm font-medium truncate ${checked ? 'line-through text-zinc-400' : 'text-zinc-900'}">${escHtml(item.nombre)}</p>
+              <p class="text-[11px] text-zinc-500">${envases} env.${item.extra > 0 ? ' (extra)' : ''} · Mejor en <b>${p ? p.mas_barato_kg_l : '-'}</b></p>
+            </div>
+          </div>
+          <div class="flex items-center shrink-0">
+            ${controlesExtra}
+            <span class="text-xs font-bold text-zinc-800 pl-1">${minPack > 0 ? formatEur(minPack * envases) : '-'}</span>
+          </div>
+        </div>
+      `;
+    }
+
     function renderCompra() {
       const agrupados = {};
 
-      // 1) Ingredientes automáticos del Menú Semanal
       state.menu.forEach(slot => {
         const receta = state.recetas.find(r => String(r.id) === String(slot.receta_id));
         if (!receta) return;
@@ -818,7 +1063,6 @@
         });
       });
 
-      // 2) Productos sueltos añadidos manualmente en Compra
       Object.entries(state.extrasCompra).forEach(([ingId, qty]) => {
         if (!qty || qty <= 0) return;
         const ingObj = state.ingredientes.find(i => String(i.id) === String(ingId));
@@ -830,11 +1074,13 @@
       });
 
       const items = Object.values(agrupados);
-      let totMerc = 0, totAlca = 0, totAhor = 0;
+      const libres = state.libresCompra.map(l => ({ ...l, esLibre: true }));
 
-      const listHtml = items.map(item => {
+      let totMerc = 0, totAlca = 0, totAhor = 0, totOptimo = 0;
+      const gruposOptimo = { Mercadona: [], Alcampo: [], "Ahorramás": [], "Sin precio": [] };
+
+      items.forEach(item => {
         const p = getPrecioObj(item.ing_id);
-        const img = getBestImage(p, item.ing_id);
         const envases = Math.ceil(item.cantidad) + item.extra;
         const pm = p ? toNum(p.precio_mercadona) : 0;
         const pa = p ? toNum(p.precio_alcampo) : 0;
@@ -843,33 +1089,21 @@
         totMerc += pm * envases;
         totAlca += pa * envases;
         totAhor += ph * envases;
-        const checked = !!state.checkedIds[item.ing_id];
 
-        const controlesExtra = item.extra > 0 ? `
-          <div class="flex items-center gap-1 mr-1" onclick="event.stopPropagation()">
-            <button onclick="changeExtraQty(event, '${escAttr(item.ing_id)}', -1)" class="w-6 h-6 rounded-lg bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700">-</button>
-            <span class="text-[11px] font-semibold w-4 text-center">${item.extra}</span>
-            <button onclick="changeExtraQty(event, '${escAttr(item.ing_id)}', 1)" class="w-6 h-6 rounded-lg bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700">+</button>
-          </div>
-        ` : "";
+        const opciones = [
+          { sup: "Mercadona", val: pm },
+          { sup: "Alcampo", val: pa },
+          { sup: "Ahorramás", val: ph }
+        ].filter(o => o.val > 0);
 
-        return `
-          <div onclick="toggleCheckItem('${item.ing_id}')" class="glass rounded-3xl p-3 flex items-center justify-between gap-2 cursor-pointer transition ${checked ? 'opacity-45' : ''}">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${checked ? 'bg-zinc-900 border-zinc-900 text-white' : 'border-zinc-300 bg-white'}">${checked ? '✓' : ''}</div>
-              ${img ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-9 h-9 object-contain rounded-xl bg-white border border-zinc-100 shrink-0">` : ''}
-              <div class="min-w-0">
-                <p class="text-sm font-medium truncate ${checked ? 'line-through text-zinc-400' : 'text-zinc-900'}">${item.nombre}</p>
-                <p class="text-[11px] text-zinc-500">${envases} envase(s)${item.extra > 0 ? ' (incl. extra)' : ''} · Mejor en <b>${p ? p.mas_barato_kg_l : '-'}</b></p>
-              </div>
-            </div>
-            <div class="flex items-center shrink-0">
-              ${controlesExtra}
-              <span class="text-xs font-bold text-zinc-800 pl-1">${p ? formatEur((Math.min(...[pm, pa, ph].filter(x => x > 0)) || 0) * envases) : '-'}</span>
-            </div>
-          </div>
-        `;
-      }).join("");
+        if (opciones.length) {
+          opciones.sort((a, b) => a.val - b.val);
+          totOptimo += opciones[0].val * envases;
+          gruposOptimo[opciones[0].sup].push(item);
+        } else {
+          gruposOptimo["Sin precio"].push(item);
+        }
+      });
 
       const supers = [
         { name: "Mercadona", total: totMerc },
@@ -889,7 +1123,64 @@
         `;
       }).join("");
 
-      document.getElementById("shoppingListContainer").innerHTML = listHtml || `<p class="text-xs text-zinc-500 text-center py-8">Asigna platos en el Menú o añade un producto suelto arriba.</p>`;
+      // Ahorro repartiendo
+      const ahorroBox = document.getElementById("compraAhorroBox");
+      const ahorroVal = document.getElementById("compraAhorroValor");
+      const diff = minTotal > 0 && totOptimo > 0 ? Math.max(0, minTotal - totOptimo) : 0;
+      if (state.compraMode === "optimo" && items.length > 0 && totOptimo > 0) {
+        ahorroBox.classList.remove("hidden");
+        ahorroVal.textContent = diff > 0.009
+          ? `-${diff.toFixed(2).replace(".", ",")} € (total ${formatEur(totOptimo)})`
+          : `Igual que 1 súper (${formatEur(totOptimo)})`;
+      } else {
+        ahorroBox.classList.add("hidden");
+      }
+
+      // Progreso & Badges
+      const allIds = [...items.map(x => x.ing_id), ...libres.map(x => x.id)];
+      const doneCount = allIds.filter(id => !!state.checkedIds[id]).length;
+      const pendingCount = allIds.length - doneCount;
+      updateCompraBadges(pendingCount);
+
+      const progBox = document.getElementById("compraProgressBox");
+      if (allIds.length > 0) {
+        progBox.classList.remove("hidden");
+        document.getElementById("compraProgressText").textContent = `${doneCount}/${allIds.length}`;
+        document.getElementById("compraProgressBar").style.width = `${Math.round((doneCount / allIds.length) * 100)}%`;
+      } else {
+        progBox.classList.add("hidden");
+      }
+
+      // Pintar lista
+      const container = document.getElementById("shoppingListContainer");
+      if (allIds.length === 0) {
+        container.innerHTML = `<p class="text-xs text-zinc-500 text-center py-10 glass rounded-3xl">Asigna platos en el Menú o pulsa <b>+ Añadir</b> para meter productos.</p>`;
+        return;
+      }
+
+      if (state.compraMode === "optimo") {
+        const secciones = Object.entries(gruposOptimo)
+          .filter(([, arr]) => arr.length > 0)
+          .map(([supName, arr]) => `
+            <div class="space-y-2">
+              <div class="flex items-center justify-between px-1">
+                <span class="text-xs font-bold uppercase tracking-wider text-zinc-500">${supName} (${arr.length})</span>
+              </div>
+              <div class="space-y-2">${arr.map(renderCompraItemCard).join("")}</div>
+            </div>
+          `).join("");
+
+        const libresHtml = libres.length ? `
+          <div class="space-y-2 pt-1">
+            <span class="text-xs font-bold uppercase tracking-wider text-zinc-500 px-1 block">Artículos libres (${libres.length})</span>
+            <div class="space-y-2">${libres.map(renderCompraItemCard).join("")}</div>
+          </div>
+        ` : "";
+
+        container.innerHTML = secciones + libresHtml;
+      } else {
+        container.innerHTML = [...items, ...libres].map(renderCompraItemCard).join("");
+      }
     }
 
     function toggleCheckItem(id) {
@@ -899,15 +1190,63 @@
     }
 
     function clearCheckedItems() {
+      const checkedCount = Object.values(state.checkedIds).filter(Boolean).length;
+      if (!checkedCount) return;
+      state.libresCompra = state.libresCompra.filter(l => !state.checkedIds[l.id]);
+      localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
       state.checkedIds = {};
       localStorage.setItem("pickle_checked", "{}");
       renderCompra();
+      showToast("Tachados limpiados");
     }
 
-    // --- VISTA 4: PRECIOS CON FOTOS, PESO Y CAJA vs. KG/L ---
+    // --- VISTA 4: PRECIOS ---
+    function setPrecioFilter(f) {
+      state.precioFilter = f;
+      renderPrecios();
+    }
+
     function renderPrecios() {
+      // Chips de filtro
+      const chipsEl = document.getElementById("preciosFilterChips");
+      if (chipsEl) {
+        chipsEl.innerHTML = FILTROS_PRECIOS.map(f => {
+          const active = state.precioFilter === f;
+          return `
+            <button type="button" onclick="setPrecioFilter('${f}')" class="shrink-0 px-3 py-1.5 rounded-full text-xs font-medium border transition ${
+              active
+                ? "bg-zinc-900 text-white border-zinc-900"
+                : "bg-white/80 text-zinc-600 border-zinc-200/80 hover:border-zinc-400"
+            }">${f}</button>
+          `;
+        }).join("");
+      }
+
       const q = (document.getElementById("searchPrecio").value || "").toLowerCase();
-      const filtered = state.ingredientes.filter(i => i.nombre.toLowerCase().includes(q));
+      const sortMode = document.getElementById("sortPrecio")?.value || "nombre";
+
+      let filtered = state.ingredientes.filter(i => {
+        if (!i.nombre.toLowerCase().includes(q)) return false;
+        const p = getPrecioObj(i.id);
+        const ganador = p ? p.mas_barato_kg_l : "";
+        if (state.precioFilter === "Todos") return true;
+        if (state.precioFilter === "En cesta") return (state.extrasCompra[i.id] || 0) > 0;
+        if (state.precioFilter === "Sin datos") return !p || ganador === "Sin datos";
+        return ganador === state.precioFilter;
+      });
+
+      filtered.sort((a, b) => {
+        if (sortMode === "cesta") {
+          const diff = (state.extrasCompra[b.id] || 0) - (state.extrasCompra[a.id] || 0);
+          if (diff !== 0) return diff;
+        } else if (sortMode === "ref") {
+          const pa = getPrecioObj(a.id), pb = getPrecioObj(b.id);
+          const ra = pa ? (toNum(pa.mejor_precio_kg_l) || 9999) : 9999;
+          const rb = pb ? (toNum(pb.mejor_precio_kg_l) || 9999) : 9999;
+          if (ra !== rb) return ra - rb;
+        }
+        return a.nombre.localeCompare(b.nombre, "es");
+      });
 
       const cardSuper = (ingId, label, imgUrl, pack, ref, formato, esGanador) => `
         <button type="button" onclick="openProductoZoom('${escAttr(ingId)}', '${escAttr(label)}')" class="w-full text-center rounded-2xl p-2 border flex flex-col items-center justify-between active:scale-95 transition cursor-pointer ${
@@ -931,28 +1270,32 @@
         const titulos = p ? parseTitulosDetalle(p.producto_detectado) : {};
         const qtyExtra = state.extrasCompra[ing.id] || 0;
 
+        const cestaControl = qtyExtra > 0 ? `
+          <div class="flex items-center gap-0.5 bg-zinc-900 text-white rounded-xl h-7 px-1">
+            <button type="button" onclick="quickExtra('${escAttr(ing.id)}', -1)" class="w-5 h-5 flex items-center justify-center text-xs font-bold">-</button>
+            <span class="text-[11px] font-bold min-w-[14px] text-center">${qtyExtra}</span>
+            <button type="button" onclick="quickExtra('${escAttr(ing.id)}', 1)" class="w-5 h-5 flex items-center justify-center text-xs font-bold">+</button>
+          </div>
+        ` : `
+          <button type="button" onclick="quickExtra('${escAttr(ing.id)}', 1)" title="Añadir a la compra" class="h-7 px-2.5 rounded-xl text-[11px] font-bold bg-zinc-900/5 hover:bg-zinc-900/10 text-zinc-800 transition active:scale-95">+</button>
+        `;
+
         return `
           <div class="glass rounded-3xl p-3.5 space-y-3">
-            <div class="flex justify-between items-center gap-2.5">
+            <div class="flex justify-between items-center gap-2">
               <div onclick="openProductoZoom('${escAttr(ing.id)}', '${escAttr(ganador || "Mercadona")}')" class="flex items-center gap-3 min-w-0 cursor-pointer">
                 ${img
                   ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-11 h-11 object-contain rounded-2xl bg-white border border-zinc-100 shrink-0">`
                   : `<div class="w-11 h-11 rounded-2xl bg-zinc-100 flex items-center justify-center text-zinc-400 text-xs shrink-0">🛒</div>`}
                 <div class="min-w-0">
-                  <h3 class="text-sm font-bold text-zinc-900 leading-tight line-clamp-2">${ing.nombre}</h3>
+                  <h3 class="text-sm font-bold text-zinc-900 leading-tight line-clamp-2">${escHtml(ing.nombre)}</h3>
                   <span class="text-[11px] text-zinc-500 block mt-0.5">
                     ${p ? `Más rentable (€/kg·L): <b class="text-emerald-600">${ganador}</b>` : 'Pendiente de rastreo'}
                   </span>
                 </div>
               </div>
               <div class="flex items-center gap-1.5 shrink-0">
-                <button type="button" onclick="quickExtra('${escAttr(ing.id)}', 1)" title="Añadir a la compra" class="h-7 px-2.5 rounded-xl text-[11px] font-bold transition active:scale-95 ${
-                  qtyExtra > 0
-                    ? 'bg-zinc-900 text-white'
-                    : 'bg-zinc-900/5 hover:bg-zinc-900/10 text-zinc-800'
-                }">
-                  ${qtyExtra > 0 ? `+${qtyExtra} 🛒` : '+'}
-                </button>
+                ${cestaControl}
                 <button onclick="openCandidatosModal('${escAttr(ing.id)}', '${escAttr(ing.nombre)}')" class="h-7 text-[11px] font-semibold px-2.5 rounded-xl bg-zinc-900/5 hover:bg-zinc-900/10 text-zinc-800 transition">
                   Ajustar${cands.length ? ` (${cands.length})` : ''}
                 </button>
@@ -968,7 +1311,7 @@
             ` : `<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200/60 px-3 py-2 rounded-2xl">Se buscará en la próxima ejecución de GitHub Actions.</p>`}
           </div>
         `;
-      }).join("");
+      }).join("") || `<p class="text-xs text-zinc-500 text-center py-8 md:col-span-2">Sin productos para este filtro.</p>`;
     }
 
     function openProductoZoom(ingId, superName) {
@@ -988,6 +1331,7 @@
       const titulo = titulos[superName] || ing.nombre;
       const formato = extraerFormato(titulo);
       const esGanador = p.mas_barato_kg_l === superName;
+      const qtyExtra = state.extrasCompra[ing.id] || 0;
       const webUrl = superName === "Mercadona"
         ? (d.raw ? `https://tienda.mercadona.es/product/${String(d.raw).trim()}/` : "")
         : (String(d.raw || "").startsWith("http") ? d.raw : "");
@@ -1009,8 +1353,8 @@
           </div>
 
           <div class="space-y-1">
-            <h3 class="text-base font-bold text-zinc-900 leading-snug">${titulo}</h3>
-            <p class="text-xs text-zinc-500">${ing.nombre}</p>
+            <h3 class="text-base font-bold text-zinc-900 leading-snug">${escHtml(titulo)}</h3>
+            <p class="text-xs text-zinc-500">${escHtml(ing.nombre)}</p>
           </div>
 
           <div class="grid grid-cols-3 gap-2 text-center">
@@ -1028,9 +1372,13 @@
             </div>
           </div>
 
+          <button type="button" onclick="quickExtra('${escAttr(ing.id)}', 1); openProductoZoom('${escAttr(ing.id)}', '${escAttr(superName)}')" class="w-full py-3 rounded-2xl bg-zinc-900 text-white text-xs font-semibold active:scale-95 transition">
+            ${qtyExtra > 0 ? `+1 a la cesta (llevas ${qtyExtra})` : '🛒 Añadir a la cesta'}
+          </button>
+
           <div class="flex gap-2">
-            ${webUrl ? `<a href="${webUrl}" target="_blank" rel="noopener" class="flex-1 text-center py-3 rounded-2xl border border-zinc-300 text-xs font-semibold text-zinc-800 hover:bg-zinc-50 transition">Ver en ${superName} ↗</a>` : ""}
-            <button onclick="openCandidatosModal('${escAttr(ing.id)}', '${escAttr(ing.nombre)}')" class="flex-1 py-3 rounded-2xl bg-zinc-900 text-white text-xs font-semibold active:scale-95 transition">Cambiar opción</button>
+            ${webUrl ? `<a href="${webUrl}" target="_blank" rel="noopener" class="flex-1 text-center py-2.5 rounded-2xl border border-zinc-300 text-xs font-semibold text-zinc-800 hover:bg-zinc-50 transition">Ver en ${superName} ↗</a>` : ""}
+            <button onclick="openCandidatosModal('${escAttr(ing.id)}', '${escAttr(ing.nombre)}')" class="flex-1 py-2.5 rounded-2xl bg-zinc-100 text-zinc-900 text-xs font-semibold active:scale-95 transition">Cambiar opción</button>
           </div>
         </div>
       `);
@@ -1044,6 +1392,7 @@
       input.value = "";
       await apiPost({ action: "add_ingrediente", nombre });
       await loadAllData();
+      showToast(`Añadido a despensa: ${nombre}`);
     }
 
     function openCandidatosModal(ingId, nombre) {
@@ -1060,7 +1409,7 @@
                 <div onclick="vincularProducto('${escAttr(ingId)}', '${superName}', '${escAttr(c.id_o_url)}')" class="flex items-center gap-3 p-2.5 rounded-2xl border border-zinc-200 hover:border-zinc-900 cursor-pointer transition bg-white">
                   <img src="${c.imagen_url || ''}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-11 h-11 object-contain rounded-xl bg-[#fcf8f5] shrink-0">
                   <div class="flex-1 min-w-0">
-                    <p class="text-xs font-medium text-zinc-900 line-clamp-2">${c.titulo_producto}</p>
+                    <p class="text-xs font-medium text-zinc-900 line-clamp-2">${escHtml(c.titulo_producto)}</p>
                     <div class="flex flex-wrap items-center gap-1.5 mt-1">
                       ${fmt ? `<span class="px-1.5 py-0.5 rounded-md bg-[#fcf8f5] border border-zinc-200/80 text-[10px] font-semibold text-zinc-700">${fmt}</span>` : ''}
                       <span class="text-[11px] text-zinc-500">Caja: <b>${formatEur(c.precio_pack)}</b></span>
@@ -1079,7 +1428,7 @@
         <div class="space-y-4">
           <div class="flex justify-between items-center">
             <div>
-              <h2 class="text-base font-bold">Ajustar: ${nombre}</h2>
+              <h2 class="text-base font-bold">Ajustar: ${escHtml(nombre)}</h2>
               <p class="text-[11px] text-zinc-500">Elige candidato, rebusca o pega un enlace/ID directo</p>
             </div>
             <button onclick="closeModal()" class="text-zinc-400 text-sm">Cerrar</button>
@@ -1093,8 +1442,8 @@
                 <option value="Alcampo">Alcampo</option>
                 <option value="Ahorramás">Ahorramás</option>
               </select>
-              <input id="manualVal" type="text" placeholder="URL o ID..." class="flex-1 border border-zinc-200 rounded-xl px-2.5 py-2 text-xs bg-white">
-              <button onclick="guardarManual('${escAttr(ingId)}')" class="px-3 py-2 rounded-xl bg-zinc-900 text-white text-xs font-semibold">Fijar</button>
+              <input id="manualVal" type="text" placeholder="URL o ID..." class="flex-1 min-w-0 border border-zinc-200 rounded-xl px-2.5 py-2 text-xs bg-white">
+              <button onclick="guardarManual('${escAttr(ingId)}')" class="px-3 py-2 rounded-xl bg-zinc-900 text-white text-xs font-semibold shrink-0">Fijar</button>
             </div>
           </div>
 
@@ -1118,6 +1467,7 @@
       closeModal();
       const res = await apiPost({ action: "vincular_candidato", id_ingrediente: ingId, supermercado, id_o_url: idOUrl });
       document.getElementById("syncStatus").textContent = res && res.ok ? `Fijado en ${supermercado}.` : "No se pudo fijar.";
+      if (res && res.ok) showToast(`Fijado en ${supermercado}`);
       await loadAllData();
     }
 
@@ -1127,6 +1477,7 @@
       document.getElementById("syncStatus").textContent = res && res.ok
         ? "Marcado para rebuscar Top 6 en GitHub Actions."
         : "Revisa la versión de Apps Script.";
+      if (res && res.ok) showToast("Marcado para rebuscar");
       await loadAllData();
     }
 
