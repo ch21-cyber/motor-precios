@@ -106,14 +106,16 @@
         <div id="superTotalsGrid" class="grid grid-cols-3 gap-2 text-center"></div>
       </div>
 
-      <!-- Añadir producto suelto desde tu despensa -->
-      <div class="glass rounded-3xl p-2.5 flex gap-2 items-center">
-        <select id="selectExtraCompra" class="flex-1 min-w-0 bg-transparent text-xs font-medium text-zinc-800 px-2 py-1.5 focus:outline-none">
-          <option value="">Añadir producto suelto...</option>
-        </select>
-        <input id="qtyExtraCompra" type="number" min="1" value="1" class="w-12 text-center text-xs font-semibold bg-[#fcf8f5] border border-zinc-200 rounded-xl py-1.5 focus:outline-none">
-        <button onclick="addExtraCompra()" class="px-3.5 py-2 rounded-2xl bg-zinc-900 text-white text-xs font-semibold shrink-0 active:scale-95 transition">+ Añadir</button>
-      </div>
+      <!-- Botón para abrir el selector visual -->
+      <button type="button" onclick="openAddCompraModal()" class="w-full glass rounded-3xl p-3.5 flex items-center justify-between text-left active:scale-[0.99] transition">
+        <div class="flex items-center gap-2.5 text-zinc-500">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z"/>
+          </svg>
+          <span class="text-xs font-medium">Buscar y añadir producto a la cesta...</span>
+        </div>
+        <span class="px-3 py-1.5 rounded-xl bg-zinc-900 text-white text-[11px] font-semibold">+ Añadir</span>
+      </button>
 
       <div id="shoppingListContainer" class="space-y-2"></div>
     </section>
@@ -348,6 +350,12 @@
 
     function getBestImage(p, ingId) {
       if (p) {
+        const ganador = String(p.mas_barato_kg_l || "").trim();
+        if (ganador === "Mercadona" && p.img_mercadona) return p.img_mercadona;
+        if (ganador === "Alcampo" && p.img_alcampo) return p.img_alcampo;
+        if (ganador === "Ahorramás" && p.img_ahorramas) return p.img_ahorramas;
+
+        // Fallback si el más barato no tiene imagen guardada
         if (p.img_mercadona) return p.img_mercadona;
         if (p.img_alcampo) return p.img_alcampo;
         if (p.img_ahorramas) return p.img_ahorramas;
@@ -714,18 +722,74 @@
     }
 
     // --- VISTA 3: LISTA DE LA COMPRA ---
-    function addExtraCompra() {
-      const sel = document.getElementById("selectExtraCompra");
-      const qtyInput = document.getElementById("qtyExtraCompra");
-      const ingId = sel.value;
-      const qty = Math.max(1, parseInt(qtyInput.value, 10) || 1);
-      if (!ingId) return;
+    function openAddCompraModal() {
+      openModal(`
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-base font-bold text-zinc-900">Añadir a la compra</h2>
+              <p class="text-[11px] text-zinc-500">Toca + para sumar envases sin cerrar</p>
+            </div>
+            <button onclick="closeModal()" class="text-zinc-400 text-sm px-1">Listo</button>
+          </div>
 
-      state.extrasCompra[ingId] = (state.extrasCompra[ingId] || 0) + qty;
+          <input id="searchAddCompra" type="text" oninput="renderAddCompraList()" placeholder="Buscar producto (ej. leche, café, queso)..." class="w-full border border-zinc-200 bg-[#fcf8f5] rounded-2xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-zinc-900">
+
+          <div id="addCompraList" class="space-y-2 max-h-[55vh] overflow-y-auto pr-0.5"></div>
+        </div>
+      `);
+      renderAddCompraList();
+      setTimeout(() => document.getElementById("searchAddCompra")?.focus(), 80);
+    }
+
+    function renderAddCompraList() {
+      const container = document.getElementById("addCompraList");
+      if (!container) return;
+      const q = (document.getElementById("searchAddCompra")?.value || "").toLowerCase().trim();
+      const filtrados = state.ingredientes.filter(i => i.nombre.toLowerCase().includes(q));
+
+      container.innerHTML = filtrados.map(ing => {
+        const p = getPrecioObj(ing.id);
+        const img = getBestImage(p, ing.id);
+        const qty = state.extrasCompra[ing.id] || 0;
+        const ganador = p ? p.mas_barato_kg_l : "";
+        const precios = p ? [toNum(p.precio_mercadona), toNum(p.precio_alcampo), toNum(p.precio_ahorramas)].filter(v => v > 0) : [];
+        const minPack = precios.length ? Math.min(...precios) : 0;
+
+        return `
+          <div class="flex items-center justify-between gap-3 p-2.5 rounded-2xl border border-zinc-200/80 bg-white">
+            <div class="flex items-center gap-2.5 min-w-0">
+              ${img
+                ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-10 h-10 object-contain rounded-xl bg-[#fcf8f5] border border-zinc-100 shrink-0">`
+                : `<div class="w-10 h-10 rounded-xl bg-zinc-100 flex items-center justify-center text-zinc-400 text-xs shrink-0">🛒</div>`}
+              <div class="min-w-0">
+                <p class="text-xs font-semibold text-zinc-900 truncate">${ing.nombre}</p>
+                <p class="text-[11px] text-zinc-500">
+                  ${minPack > 0 ? `<b>${formatEur(minPack)}</b> · ${ganador}` : 'Sin precio aún'}
+                </p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${qty > 0 ? `
+                <button type="button" onclick="quickExtra('${escAttr(ing.id)}', -1)" class="w-7 h-7 rounded-xl bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700 active:scale-95 transition">-</button>
+                <span class="text-xs font-bold w-4 text-center">${qty}</span>
+              ` : ''}
+              <button type="button" onclick="quickExtra('${escAttr(ing.id)}', 1)" class="w-7 h-7 rounded-xl bg-zinc-900 text-white text-xs font-bold active:scale-95 transition">+</button>
+            </div>
+          </div>
+        `;
+      }).join("") || `<p class="text-xs text-zinc-400 text-center py-6">No hay coincidencias en tu despensa.</p>`;
+    }
+
+    function quickExtra(ingId, delta) {
+      const next = (state.extrasCompra[ingId] || 0) + delta;
+      if (next <= 0) delete state.extrasCompra[ingId];
+      else state.extrasCompra[ingId] = next;
       localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra));
-      sel.value = "";
-      qtyInput.value = "1";
       renderCompra();
+      renderPrecios();
+      renderAddCompraList();
     }
 
     function changeExtraQty(event, ingId, delta) {
@@ -735,18 +799,10 @@
       else state.extrasCompra[ingId] = next;
       localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra));
       renderCompra();
+      renderPrecios();
     }
 
     function renderCompra() {
-      // Rellenar el desplegable con tu despensa
-      const sel = document.getElementById("selectExtraCompra");
-      if (sel) {
-        const prev = sel.value;
-        sel.innerHTML = `<option value="">Añadir producto suelto...</option>` +
-          state.ingredientes.map(i => `<option value="${i.id}">${i.nombre}</option>`).join("");
-        sel.value = prev;
-      }
-
       const agrupados = {};
 
       // 1) Ingredientes automáticos del Menú Semanal
@@ -873,6 +929,7 @@
         const cands = state.candidatos.filter(c => String(c.id_ingrediente) === String(ing.id));
         const ganador = p ? p.mas_barato_kg_l : "";
         const titulos = p ? parseTitulosDetalle(p.producto_detectado) : {};
+        const qtyExtra = state.extrasCompra[ing.id] || 0;
 
         return `
           <div class="glass rounded-3xl p-3.5 space-y-3">
@@ -888,9 +945,18 @@
                   </span>
                 </div>
               </div>
-              <button onclick="openCandidatosModal('${escAttr(ing.id)}', '${escAttr(ing.nombre)}')" class="text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-zinc-900/5 hover:bg-zinc-900/10 text-zinc-800 shrink-0 transition">
-                Ajustar${cands.length ? ` (${cands.length})` : ''}
-              </button>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" onclick="quickExtra('${escAttr(ing.id)}', 1)" title="Añadir a la compra" class="h-7 px-2.5 rounded-xl text-[11px] font-bold transition active:scale-95 ${
+                  qtyExtra > 0
+                    ? 'bg-zinc-900 text-white'
+                    : 'bg-zinc-900/5 hover:bg-zinc-900/10 text-zinc-800'
+                }">
+                  ${qtyExtra > 0 ? `+${qtyExtra} 🛒` : '+'}
+                </button>
+                <button onclick="openCandidatosModal('${escAttr(ing.id)}', '${escAttr(ing.nombre)}')" class="h-7 text-[11px] font-semibold px-2.5 rounded-xl bg-zinc-900/5 hover:bg-zinc-900/10 text-zinc-800 transition">
+                  Ajustar${cands.length ? ` (${cands.length})` : ''}
+                </button>
+              </div>
             </div>
 
             ${p ? `
