@@ -64,7 +64,9 @@ def normalizar_texto(texto):
 def limpiar_numero(texto):
     if not texto:
         return None
-    match = re.search(r"(\d+[.,]\d{1,2})", str(texto))
+    match = re.search(r"(\d+[.,]\d{1,2})\s*€", str(texto))
+    if not match:
+        match = re.search(r"(\d+[.,]\d{1,2})", str(texto))
     if match:
         return float(match.group(1).replace(",", "."))
     return None
@@ -89,6 +91,55 @@ def extraer_precio_referencia_texto(texto):
             unidad = "l"
         return val, unidad
     return None, ""
+
+
+def calcular_ref_desde_titulo(titulo, precio_pack):
+    """Calcula el precio real por kg o L a partir del peso/volumen escrito en el título."""
+    if not titulo or not precio_pack:
+        return None, ""
+    t = str(titulo).lower()
+    # Packs tipo "3 x 200 g" o "6x1l"
+    m_pack = re.search(r"(\d+)\s*[x×]\s*(\d+[.,]?\d*)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml)\b", t)
+    if m_pack:
+        cant = float(m_pack.group(1)) * float(m_pack.group(2).replace(",", "."))
+        uni = m_pack.group(3)
+    else:
+        m = re.search(r"(\d+[.,]?\d*)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml)\b", t)
+        if not m:
+            return None, ""
+        cant = float(m.group(1).replace(",", "."))
+        uni = m.group(2)
+
+    if uni in ["g", "gr", "gramo", "gramos"]:
+        kg_l, u_ref = cant / 1000.0, "kg"
+    elif uni == "ml":
+        kg_l, u_ref = cant / 1000.0, "l"
+    elif uni in ["kg", "kilo", "kilos"]:
+        kg_l, u_ref = cant, "kg"
+    else:
+        kg_l, u_ref = cant, "l"
+
+    if kg_l > 0:
+        return round(float(precio_pack) / kg_l, 2), u_ref
+    return None, ""
+
+
+def formatear_tamano_mercadona(pi):
+    """Devuelve texto corto de formato/peso (ej. '200 g', '1 L') desde price_instructions."""
+    unit_size = pi.get("unit_size")
+    size_format = str(pi.get("size_format", "")).strip()
+    if not unit_size:
+        return ""
+    try:
+        num = float(unit_size)
+        if size_format.lower() == "kg" and num < 1:
+            return f"{int(round(num * 1000))} g"
+        if size_format.lower() == "l" and num < 1:
+            return f"{int(round(num * 1000))} ml"
+        num_str = str(int(num)) if num.is_integer() else str(num).replace(".", ",")
+        return f"{num_str} {size_format}".strip()
+    except Exception:
+        return f"{unit_size} {size_format}".strip()
 
 
 # ================= MERCADONA =================
@@ -168,8 +219,17 @@ def parsear_producto_mercadona(data):
     ref_format = str(pi.get("reference_format", "")).lower()
 
     p_pack = float(unit_price) if unit_price else None
-    p_ref = float(ref_price) if ref_price else p_pack
-    titulo = data.get("display_name", "")
+    p_ref = float(ref_price) if ref_price else None
+
+    titulo = str(data.get("display_name", "")).strip()
+    formato = formatear_tamano_mercadona(pi)
+    # Añade el tamaño al título si no viene ya incluido (para verlo en la App)
+    if formato and not re.search(r"\b\d+[.,]?\d*\s*(kg|g|gr|l|ml|ud|uds)\b", titulo.lower()):
+        titulo = f"{titulo} {formato}"
+
+    if p_ref is None and p_pack is not None:
+        p_ref, ref_format = calcular_ref_desde_titulo(titulo, p_pack)
+
     img = data.get("thumbnail", "")
     if not img and data.get("photos"):
         img = data["photos"][0].get("regular", "") or data["photos"][0].get("thumbnail", "")
@@ -296,7 +356,7 @@ def extraer_ficha_html(html, url_actual):
     texto_completo = soup.get_text(" ", strip=True)
     precio_ref, unidad_ref = extraer_precio_referencia_texto(texto_completo)
     if precio_ref is None:
-        precio_ref = precio_pack
+        precio_ref, unidad_ref = calcular_ref_desde_titulo(titulo, precio_pack)
 
     return {
         "titulo": titulo,
@@ -309,7 +369,7 @@ def extraer_ficha_html(html, url_actual):
 
 
 def buscar_top_alcampo(page, termino):
-    """Extrae los Top 6 directamente de la parrilla de búsqueda de Alcampo sin abrir 6 páginas extra."""
+    """Extrae los Top 6 directamente de la parrilla de búsqueda de Alcampo."""
     candidatos = []
     try:
         search_url = f"https://www.compraonline.alcampo.es/search?q={quote_plus(termino)}"
@@ -336,7 +396,6 @@ def buscar_top_alcampo(page, termino):
             if full_url in urls_vistas:
                 continue
 
-            # Subir al contenedor de la tarjeta del producto
             card = a
             for _ in range(5):
                 if card.parent and len(card.parent.get_text(strip=True)) < 500:
@@ -363,7 +422,7 @@ def buscar_top_alcampo(page, termino):
 
             precio_ref, unidad_ref = extraer_precio_referencia_texto(texto_card)
             if precio_ref is None:
-                precio_ref = precio_pack
+                precio_ref, unidad_ref = calcular_ref_desde_titulo(titulo, precio_pack)
 
             urls_vistas.add(full_url)
             candidatos.append({
@@ -427,7 +486,7 @@ def consultar_url_fija(page, url):
 # ================= FLUJO PRINCIPAL =================
 
 def main():
-    print("🚀 Iniciando rastreo Top 6 (conservando candidatos previos)...")
+    print("🚀 Iniciando rastreo Top 6 (conservando candidatos previos por supermercado)...")
     sheet = conectar_google_sheets()
     ws_base = sheet.worksheet("Ingredientes_Base")
     ws_dest = sheet.worksheet("Precios_Actuales")
@@ -480,8 +539,11 @@ def main():
                 for rank, cand in enumerate(top_merc, start=1):
                     nuevos_candidatos.append([
                         ing_id, nombre, "Mercadona", rank,
-                        cand["titulo"], cand["precio_pack"] or "",
-                        cand["precio_ref"] or "", cand["imagen"], cand["id_o_url"]
+                        cand["titulo"],
+                        cand["precio_pack"] if cand["precio_pack"] is not None else "",
+                        cand["precio_ref"] if cand["precio_ref"] is not None else "",
+                        cand["imagen"],
+                        cand["id_o_url"],
                     ])
                 if top_merc:
                     info_merc = top_merc[0]
@@ -497,8 +559,11 @@ def main():
                 for rank, cand in enumerate(top_alca, start=1):
                     nuevos_candidatos.append([
                         ing_id, nombre, "Alcampo", rank,
-                        cand["titulo"], cand["precio_pack"] or "",
-                        cand["precio_ref"] or "", cand["imagen"], cand["id_o_url"]
+                        cand["titulo"],
+                        cand["precio_pack"] if cand["precio_pack"] is not None else "",
+                        cand["precio_ref"] if cand["precio_ref"] is not None else "",
+                        cand["imagen"],
+                        cand["id_o_url"],
                     ])
                 if top_alca:
                     info_alca = top_alca[0]
@@ -514,8 +579,11 @@ def main():
                 for rank, cand in enumerate(top_ahor, start=1):
                     nuevos_candidatos.append([
                         ing_id, nombre, "Ahorramás", rank,
-                        cand["titulo"], cand["precio_pack"] or "",
-                        cand["precio_ref"] or "", cand["imagen"], cand["id_o_url"]
+                        cand["titulo"],
+                        cand["precio_pack"] if cand["precio_pack"] is not None else "",
+                        cand["precio_ref"] if cand["precio_ref"] is not None else "",
+                        cand["imagen"],
+                        cand["id_o_url"],
                     ])
                 if top_ahor:
                     info_ahor = top_ahor[0]
@@ -541,7 +609,7 @@ def main():
                     "Mercadona": r_merc,
                     "Alcampo": r_alca,
                     "Ahorramás": r_ahor,
-                }.items() if v is not None
+                }.items() if isinstance(v, (int, float)) and v > 0
             }
 
             if refs_validas:
@@ -575,23 +643,23 @@ def main():
     ]
     ws_dest.update(values=[enc_dest] + resultados_actuales, range_name="A1")
 
-        # Conservar candidatos antiguos de productos no rebuscados
+    # Conservar candidatos antiguos de los (producto, supermercado) que no se han rebuscado
     if nuevos_candidatos:
-            existentes = ws_cand.get_all_values()
-            conservados = []
-            if len(existentes) > 1:
-                for row in existentes[1:]:
-                    if row and len(row) >= 3 and (row[0], row[2]) not in rebuscados_claves:
-                        conservados.append(row[:9])
+        existentes = ws_cand.get_all_values()
+        conservados = []
+        if len(existentes) > 1:
+            for row in existentes[1:]:
+                if row and len(row) >= 3 and (row[0], row[2]) not in rebuscados_claves:
+                    conservados.append(row[:9])
 
-            ws_cand.clear()
-            enc_cand = [
-                "id_ingrediente", "nombre_buscado", "supermercado", "rank",
-                "titulo_producto", "precio_pack", "precio_kg_l", "imagen_url", "id_o_url"
-            ]
-            ws_cand.update(values=[enc_cand] + conservados + nuevos_candidatos, range_name="A1")
+        ws_cand.clear()
+        enc_cand = [
+            "id_ingrediente", "nombre_buscado", "supermercado", "rank",
+            "titulo_producto", "precio_pack", "precio_kg_l", "imagen_url", "id_o_url"
+        ]
+        ws_cand.update(values=[enc_cand] + conservados + nuevos_candidatos, range_name="A1")
 
-print("✅ ¡Todo actualizado sin perder candidatos previos!")
+    print("✅ ¡Todo actualizado sin perder candidatos previos!")
 
 
 if __name__ == "__main__":
