@@ -46,7 +46,7 @@ def conectar_google_sheets():
     return client.open(SHEET_NAME)
 
 
-def obtener_o_crear_pestana(sheet, nombre_pestana, filas=1000, cols=15):
+def obtener_o_crear_pestana(sheet, nombre_pestana, filas=1500, cols=15):
     try:
         return sheet.worksheet(nombre_pestana)
     except gspread.WorksheetNotFound:
@@ -226,13 +226,22 @@ def buscar_top_mercadona(termino):
 
 # ================= ALCAMPO & AHORRAMÁS =================
 
+def aceptar_cookies_si_existen(page):
+    try:
+        btn = page.query_selector("#onetrust-accept-btn-handler, button[id*='accept']")
+        if btn and btn.is_visible():
+            btn.click()
+            page.wait_for_timeout(800)
+    except Exception:
+        pass
+
+
 def extraer_ficha_html(html, url_actual):
     soup = BeautifulSoup(html, "html.parser")
     titulo = ""
     precio_pack = None
     imagen = ""
 
-    # 1. JSON-LD
     for script in soup.find_all("script", type="application/ld+json"):
         try:
             data = json.loads(script.string)
@@ -255,7 +264,6 @@ def extraer_ficha_html(html, url_actual):
         except Exception:
             continue
 
-    # 2. Meta tags y selectores visuales respaldo
     if precio_pack is None:
         for prop in ["product:price:amount", "og:price:amount"]:
             meta = soup.find("meta", property=prop) or soup.find("meta", attrs={"name": prop})
@@ -301,29 +309,75 @@ def extraer_ficha_html(html, url_actual):
 
 
 def buscar_top_alcampo(page, termino):
+    """Extrae los Top 6 directamente de la parrilla de búsqueda de Alcampo sin abrir 6 páginas extra."""
     candidatos = []
     try:
         search_url = f"https://www.compraonline.alcampo.es/search?q={quote_plus(termino)}"
-        page.goto(search_url, wait_until="domcontentloaded", timeout=25000)
-        page.wait_for_timeout(3500)
+        page.goto(search_url, wait_until="domcontentloaded", timeout=30000)
+        aceptar_cookies_si_existen(page)
 
-        enlaces = page.query_selector_all("a[href*='/products/']")
-        urls_vistas = []
-        for a in enlaces:
-            href = a.get_attribute("href") or ""
-            full = href if href.startswith("http") else f"https://www.compraonline.alcampo.es{href}"
-            full = full.split("?")[0]
-            if full not in urls_vistas:
-                urls_vistas.append(full)
-            if len(urls_vistas) >= TOP_N_CANDIDATOS:
+        try:
+            page.wait_for_selector("a[href*='/products/']", timeout=12000)
+        except Exception:
+            page.wait_for_timeout(4000)
+
+        page.evaluate("window.scrollBy(0, 700)")
+        page.wait_for_timeout(1500)
+
+        soup = BeautifulSoup(page.content(), "html.parser")
+        urls_vistas = set()
+
+        for a in soup.select("a[href*='/products/']"):
+            href = a.get("href", "")
+            if not href:
+                continue
+            full_url = href if href.startswith("http") else f"https://www.compraonline.alcampo.es{href}"
+            full_url = full_url.split("?")[0]
+            if full_url in urls_vistas:
+                continue
+
+            # Subir al contenedor de la tarjeta del producto
+            card = a
+            for _ in range(5):
+                if card.parent and len(card.parent.get_text(strip=True)) < 500:
+                    card = card.parent
+                else:
+                    break
+
+            texto_card = card.get_text(" ", strip=True)
+            precio_pack = limpiar_numero(texto_card)
+            if not precio_pack:
+                continue
+
+            titulo = a.get("aria-label") or a.get("title") or a.get_text(strip=True)
+            if not titulo or len(titulo) < 3:
+                h_el = card.select_one("h2, h3, [data-test*='title']")
+                titulo = h_el.get_text(strip=True) if h_el else termino
+
+            img_el = card.select_one("img")
+            imagen = ""
+            if img_el:
+                imagen = img_el.get("src") or img_el.get("data-src") or ""
+                if imagen.startswith("/"):
+                    imagen = "https://www.compraonline.alcampo.es" + imagen
+
+            precio_ref, unidad_ref = extraer_precio_referencia_texto(texto_card)
+            if precio_ref is None:
+                precio_ref = precio_pack
+
+            urls_vistas.add(full_url)
+            candidatos.append({
+                "titulo": titulo[:120],
+                "precio_pack": precio_pack,
+                "precio_ref": precio_ref,
+                "unidad_ref": unidad_ref,
+                "imagen": imagen,
+                "id_o_url": full_url,
+            })
+            if len(candidatos) >= TOP_N_CANDIDATOS:
                 break
 
-        for u in urls_vistas:
-            page.goto(u, wait_until="domcontentloaded", timeout=25000)
-            page.wait_for_timeout(1800)
-            info = extraer_ficha_html(page.content(), u)
-            if info["precio_pack"] is not None:
-                candidatos.append(info)
+        print(f"   → Alcampo encontró {len(candidatos)} opciones para '{termino}'")
     except Exception as e:
         print(f"⚠️ Error búsqueda Alcampo ({termino}): {e}")
     return candidatos
@@ -334,7 +388,8 @@ def buscar_top_ahorramas(page, termino):
     try:
         search_url = f"https://www.ahorramas.com/on/demandware.store/Sites-Ahorramas-Site/es/Search-Show?q={quote_plus(termino)}"
         page.goto(search_url, wait_until="domcontentloaded", timeout=25000)
-        page.wait_for_timeout(3500)
+        aceptar_cookies_si_existen(page)
+        page.wait_for_timeout(3000)
 
         enlaces = page.query_selector_all(".product-tile .pdp-link a, .product-tile a[href$='.html']")
         urls_vistas = []
@@ -349,7 +404,7 @@ def buscar_top_ahorramas(page, termino):
 
         for u in urls_vistas:
             page.goto(u, wait_until="domcontentloaded", timeout=25000)
-            page.wait_for_timeout(1800)
+            page.wait_for_timeout(1500)
             info = extraer_ficha_html(page.content(), u)
             if info["precio_pack"] is not None:
                 candidatos.append(info)
@@ -361,7 +416,8 @@ def buscar_top_ahorramas(page, termino):
 def consultar_url_fija(page, url):
     try:
         page.goto(url.strip(), wait_until="domcontentloaded", timeout=25000)
-        page.wait_for_timeout(2200)
+        aceptar_cookies_si_existen(page)
+        page.wait_for_timeout(2000)
         return extraer_ficha_html(page.content(), url.strip())
     except Exception as e:
         print(f"⚠️ Error URL fija ({url}): {e}")
@@ -371,18 +427,19 @@ def consultar_url_fija(page, url):
 # ================= FLUJO PRINCIPAL =================
 
 def main():
-    print("🚀 Iniciando rastreo Top 6 con fotos...")
+    print("🚀 Iniciando rastreo Top 6 (conservando candidatos previos)...")
     sheet = conectar_google_sheets()
     ws_base = sheet.worksheet("Ingredientes_Base")
     ws_dest = sheet.worksheet("Precios_Actuales")
-    ws_cand = obtener_o_crear_pestana(sheet, "Candidatos", filas=1000, cols=10)
+    ws_cand = obtener_o_crear_pestana(sheet, "Candidatos", filas=1500, cols=10)
 
     filas = ws_base.get_all_values()
     if len(filas) < 2:
         return
 
     resultados_actuales = []
-    filas_candidatos = []
+    nuevos_candidatos = []
+    ids_rebuscados = set()
     ahora = datetime.now().strftime("%Y-%m-%d %H:%M")
 
     with sync_playwright() as p:
@@ -418,9 +475,10 @@ def main():
             if merc_id.strip():
                 info_merc = obtener_mercadona_por_id(merc_id)
             else:
+                ids_rebuscados.add(ing_id)
                 top_merc = buscar_top_mercadona(nombre)
                 for rank, cand in enumerate(top_merc, start=1):
-                    filas_candidatos.append([
+                    nuevos_candidatos.append([
                         ing_id, nombre, "Mercadona", rank,
                         cand["titulo"], cand["precio_pack"] or "",
                         cand["precio_ref"] or "", cand["imagen"], cand["id_o_url"]
@@ -434,9 +492,10 @@ def main():
             if alca_url.strip().startswith("http"):
                 info_alca = consultar_url_fija(page, alca_url)
             else:
+                ids_rebuscados.add(ing_id)
                 top_alca = buscar_top_alcampo(page, nombre)
                 for rank, cand in enumerate(top_alca, start=1):
-                    filas_candidatos.append([
+                    nuevos_candidatos.append([
                         ing_id, nombre, "Alcampo", rank,
                         cand["titulo"], cand["precio_pack"] or "",
                         cand["precio_ref"] or "", cand["imagen"], cand["id_o_url"]
@@ -450,9 +509,10 @@ def main():
             if ahor_url.strip().startswith("http"):
                 info_ahor = consultar_url_fija(page, ahor_url)
             else:
+                ids_rebuscados.add(ing_id)
                 top_ahor = buscar_top_ahorramas(page, nombre)
                 for rank, cand in enumerate(top_ahor, start=1):
-                    filas_candidatos.append([
+                    nuevos_candidatos.append([
                         ing_id, nombre, "Ahorramás", rank,
                         cand["titulo"], cand["precio_pack"] or "",
                         cand["precio_ref"] or "", cand["imagen"], cand["id_o_url"]
@@ -500,7 +560,7 @@ def main():
                 p_ahor if p_ahor is not None else "", r_ahor if r_ahor is not None else "", i_ahor,
                 mas_barato, mejor_ref, detalle, ahora,
             ])
-            time.sleep(random.uniform(0.8, 1.3))
+            time.sleep(random.uniform(0.6, 1.1))
 
         browser.close()
 
@@ -515,15 +575,23 @@ def main():
     ]
     ws_dest.update(values=[enc_dest] + resultados_actuales, range_name="A1")
 
-    if filas_candidatos:
+    # Conservar candidatos antiguos de productos no rebuscados
+    if nuevos_candidatos:
+        existentes = ws_cand.get_all_values()
+        conservados = []
+        if len(existentes) > 1:
+            for row in existentes[1:]:
+                if row and row[0] not in ids_rebuscados:
+                    conservados.append(row[:9])
+
         ws_cand.clear()
         enc_cand = [
             "id_ingrediente", "nombre_buscado", "supermercado", "rank",
             "titulo_producto", "precio_pack", "precio_kg_l", "imagen_url", "id_o_url"
         ]
-        ws_cand.update(values=[enc_cand] + filas_candidatos, range_name="A1")
+        ws_cand.update(values=[enc_cand] + conservados + nuevos_candidatos, range_name="A1")
 
-    print("✅ ¡Todo actualizado con Top 6 e imágenes!")
+    print("✅ ¡Todo actualizado sin perder candidatos previos!")
 
 
 if __name__ == "__main__":
