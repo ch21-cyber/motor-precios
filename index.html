@@ -105,6 +105,16 @@
         </div>
         <div id="superTotalsGrid" class="grid grid-cols-3 gap-2 text-center"></div>
       </div>
+
+      <!-- Añadir producto suelto desde tu despensa -->
+      <div class="glass rounded-3xl p-2.5 flex gap-2 items-center">
+        <select id="selectExtraCompra" class="flex-1 min-w-0 bg-transparent text-xs font-medium text-zinc-800 px-2 py-1.5 focus:outline-none">
+          <option value="">Añadir producto suelto...</option>
+        </select>
+        <input id="qtyExtraCompra" type="number" min="1" value="1" class="w-12 text-center text-xs font-semibold bg-[#fcf8f5] border border-zinc-200 rounded-xl py-1.5 focus:outline-none">
+        <button onclick="addExtraCompra()" class="px-3.5 py-2 rounded-2xl bg-zinc-900 text-white text-xs font-semibold shrink-0 active:scale-95 transition">+ Añadir</button>
+      </div>
+
       <div id="shoppingListContainer" class="space-y-2"></div>
     </section>
 
@@ -167,6 +177,7 @@
       recetas: [],
       menu: [],
       checkedIds: JSON.parse(localStorage.getItem("pickle_checked") || "{}")
+      extrasCompra: JSON.parse(localStorage.getItem("pickle_extras_compra") || "{}")
     };
 
     window.addEventListener("DOMContentLoaded", () => {
@@ -702,19 +713,127 @@
     }
 
     // --- VISTA 3: LISTA DE LA COMPRA ---
+    function addExtraCompra() {
+      const sel = document.getElementById("selectExtraCompra");
+      const qtyInput = document.getElementById("qtyExtraCompra");
+      const ingId = sel.value;
+      const qty = Math.max(1, parseInt(qtyInput.value, 10) || 1);
+      if (!ingId) return;
+
+      state.extrasCompra[ingId] = (state.extrasCompra[ingId] || 0) + qty;
+      localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra));
+      sel.value = "";
+      qtyInput.value = "1";
+      renderCompra();
+    }
+
+    function changeExtraQty(event, ingId, delta) {
+      event.stopPropagation();
+      const next = (state.extrasCompra[ingId] || 0) + delta;
+      if (next <= 0) delete state.extrasCompra[ingId];
+      else state.extrasCompra[ingId] = next;
+      localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra));
+      renderCompra();
+    }
+
     function renderCompra() {
+      // Rellenar el desplegable con tu despensa
+      const sel = document.getElementById("selectExtraCompra");
+      if (sel) {
+        const prev = sel.value;
+        sel.innerHTML = `<option value="">Añadir producto suelto...</option>` +
+          state.ingredientes.map(i => `<option value="${i.id}">${i.nombre}</option>`).join("");
+        sel.value = prev;
+      }
+
       const agrupados = {};
+
+      // 1) Ingredientes automáticos del Menú Semanal
       state.menu.forEach(slot => {
         const receta = state.recetas.find(r => String(r.id) === String(slot.receta_id));
         if (!receta) return;
         const factor = (Number(slot.raciones) || 2) / (Number(receta.raciones) || 2);
         (receta.ingredientes || []).forEach(ing => {
           if (!agrupados[ing.ing_id]) {
-            agrupados[ing.ing_id] = { ing_id: ing.ing_id, nombre: ing.nombre, cantidad: 0 };
+            agrupados[ing.ing_id] = { ing_id: ing.ing_id, nombre: ing.nombre, cantidad: 0, extra: 0 };
           }
           agrupados[ing.ing_id].cantidad += (Number(ing.cantidad) || 0) * factor;
         });
       });
+
+      // 2) Productos sueltos añadidos manualmente en Compra
+      Object.entries(state.extrasCompra).forEach(([ingId, qty]) => {
+        if (!qty || qty <= 0) return;
+        const ingObj = state.ingredientes.find(i => String(i.id) === String(ingId));
+        if (!ingObj) return;
+        if (!agrupados[ingId]) {
+          agrupados[ingId] = { ing_id: ingId, nombre: ingObj.nombre, cantidad: 0, extra: 0 };
+        }
+        agrupados[ingId].extra += qty;
+      });
+
+      const items = Object.values(agrupados);
+      let totMerc = 0, totAlca = 0, totAhor = 0;
+
+      const listHtml = items.map(item => {
+        const p = getPrecioObj(item.ing_id);
+        const img = getBestImage(p, item.ing_id);
+        const envases = Math.ceil(item.cantidad) + item.extra;
+        const pm = p ? toNum(p.precio_mercadona) : 0;
+        const pa = p ? toNum(p.precio_alcampo) : 0;
+        const ph = p ? toNum(p.precio_ahorramas) : 0;
+
+        totMerc += pm * envases;
+        totAlca += pa * envases;
+        totAhor += ph * envases;
+        const checked = !!state.checkedIds[item.ing_id];
+
+        const controlesExtra = item.extra > 0 ? `
+          <div class="flex items-center gap-1 mr-1" onclick="event.stopPropagation()">
+            <button onclick="changeExtraQty(event, '${escAttr(item.ing_id)}', -1)" class="w-6 h-6 rounded-lg bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700">-</button>
+            <span class="text-[11px] font-semibold w-4 text-center">${item.extra}</span>
+            <button onclick="changeExtraQty(event, '${escAttr(item.ing_id)}', 1)" class="w-6 h-6 rounded-lg bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700">+</button>
+          </div>
+        ` : "";
+
+        return `
+          <div onclick="toggleCheckItem('${item.ing_id}')" class="glass rounded-3xl p-3 flex items-center justify-between gap-2 cursor-pointer transition ${checked ? 'opacity-45' : ''}">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${checked ? 'bg-zinc-900 border-zinc-900 text-white' : 'border-zinc-300 bg-white'}">${checked ? '✓' : ''}</div>
+              ${img ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-9 h-9 object-contain rounded-xl bg-white border border-zinc-100 shrink-0">` : ''}
+              <div class="min-w-0">
+                <p class="text-sm font-medium truncate ${checked ? 'line-through text-zinc-400' : 'text-zinc-900'}">${item.nombre}</p>
+                <p class="text-[11px] text-zinc-500">${envases} envase(s)${item.extra > 0 ? ' (incl. extra)' : ''} · Mejor en <b>${p ? p.mas_barato_kg_l : '-'}</b></p>
+              </div>
+            </div>
+            <div class="flex items-center shrink-0">
+              ${controlesExtra}
+              <span class="text-xs font-bold text-zinc-800 pl-1">${p ? formatEur((Math.min(...[pm, pa, ph].filter(x => x > 0)) || 0) * envases) : '-'}</span>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      const supers = [
+        { name: "Mercadona", total: totMerc },
+        { name: "Alcampo", total: totAlca },
+        { name: "Ahorramás", total: totAhor }
+      ];
+      const validTotals = supers.filter(s => s.total > 0).map(s => s.total);
+      const minTotal = validTotals.length ? Math.min(...validTotals) : -1;
+
+      document.getElementById("superTotalsGrid").innerHTML = supers.map(s => {
+        const isBest = s.total > 0 && s.total === minTotal;
+        return `
+          <div class="p-2.5 rounded-2xl border ${isBest ? 'border-emerald-500 bg-emerald-50/70' : 'border-zinc-200/80 bg-[#fcf8f5]'}">
+            <span class="text-[11px] text-zinc-500 block">${s.name}</span>
+            <span class="text-sm font-bold ${isBest ? 'text-emerald-700' : 'text-zinc-900'}">${formatEur(s.total)}</span>
+          </div>
+        `;
+      }).join("");
+
+      document.getElementById("shoppingListContainer").innerHTML = listHtml || `<p class="text-xs text-zinc-500 text-center py-8">Asigna platos en el Menú o añade un producto suelto arriba.</p>`;
+    }
 
       const items = Object.values(agrupados);
       let totMerc = 0, totAlca = 0, totAhor = 0;
