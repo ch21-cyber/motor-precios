@@ -61,15 +61,21 @@ def normalizar_texto(texto):
     )
 
 
-def limpiar_numero(texto):
+def limpiar_numero_pack(texto):
     if not texto:
         return None
-    match = re.search(r"(\d+[.,]\d{1,2})\s*€", str(texto))
-    if not match:
-        match = re.search(r"(\d+[.,]\d{1,2})", str(texto))
-    if match:
-        return float(match.group(1).replace(",", "."))
-    return None
+    # 1) Eliminar precios por unidad (ej: "19,25 €/kg", "1,03 €/L", "0,50 €/100g")
+    limpio = re.sub(
+        r"\d+[.,]\d{1,2}\s*€?\s*/\s*(kg|kilo|l|litro|ud|unidad|100\s*g|100\s*ml)",
+        " ",
+        str(texto).lower(),
+    )
+    # 2) Ahora sí, buscar el precio real de caja con símbolo €
+    matches = re.findall(r"(\d+[.,]\d{1,2})\s*€", limpio)
+    if matches:
+        return float(matches[-1].replace(",", "."))
+    m = re.search(r"(\d+[.,]\d{1,2})", limpio)
+    return float(m.group(1).replace(",", ".")) if m else None
 
 
 def extraer_precio_referencia_texto(texto):
@@ -368,7 +374,7 @@ def extraer_ficha_html(html, url_actual):
     }
 
 
-def buscar_top_alcampo(page, termino):
+def buscar_top_alcampo(page, termino, reintento=False):
     """Extrae los Top 6 directamente de la parrilla de búsqueda de Alcampo."""
     candidatos = []
     try:
@@ -404,7 +410,7 @@ def buscar_top_alcampo(page, termino):
                     break
 
             texto_card = card.get_text(" ", strip=True)
-            precio_pack = limpiar_numero(texto_card)
+            precio_pack = limpiar_numero_pack(texto_card)
             if not precio_pack:
                 continue
 
@@ -439,6 +445,15 @@ def buscar_top_alcampo(page, termino):
         print(f"   → Alcampo encontró {len(candidatos)} opciones para '{termino}'")
     except Exception as e:
         print(f"⚠️ Error búsqueda Alcampo ({termino}): {e}")
+
+    # Si no hay resultados, reintentar una sola vez con búsqueda más corta
+    if not candidatos and not reintento:
+        palabras = [p for p in normalizar_texto(termino).split() if len(p) > 2]
+        if len(palabras) > 2:
+            termino_corto = " ".join(palabras[:2])
+            print(f"   ↻ Reintentando Alcampo con '{termino_corto}'...")
+            return buscar_top_alcampo(page, termino_corto, reintento=True)
+
     return candidatos
 
 
