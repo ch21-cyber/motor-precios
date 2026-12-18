@@ -34,7 +34,8 @@ BLACKLIST_PROMOS = {
     "cuidado personal", "limpieza", "hogar", "bebidas", "perfumería",
     "perfumeria", "iniciar sesión", "iniciar sesion", "mi cuenta", "carrito",
     "cookies", "aviso legal", "contacto", "ayuda", "buscar", "filtrar",
-    "ver todo", "más información", "mas informacion",
+    "ver todo", "más información", "mas informacion", "añadir a la cesta",
+    "ver todos los frescos",
 }
 
 OFERTAS_HEADERS = [
@@ -84,11 +85,11 @@ def normalizar_texto(texto):
 
 def es_texto_basura_promo(texto):
     t_norm = normalizar_texto(texto)
-    if len(t_norm) < 8 or len(t_norm) > 130:
+    if len(t_norm) < 6 or len(t_norm) > 150:
         return True
     if t_norm in BLACKLIST_PROMOS:
         return True
-    if any(b in t_norm for b in ("iniciar sesion", "politica de cookies", "todos los derechos")):
+    if any(b in t_norm for b in ("iniciar sesion", "politica de cookies", "todos los derechos", "atencion al cliente")):
         return True
     return False
 
@@ -181,10 +182,10 @@ def extraer_formato_corto(titulo):
     t = str(titulo)
     m_pack = re.search(r"(\d+)\s*[x×]\s*(\d+[.,]?\d*)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml|ud|uds)\b", t, re.I)
     if m_pack:
-        return f"{m_pack[1]}x{m_pack[2].replace('.', ',')} {m_pack[3]}"
+        return f"{m_pack.group(1)}x{m_pack.group(2).replace('.', ',')} {m_pack.group(3)}"
     m = re.search(r"(\d+[.,]?\d*)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml|uds?|unidades?)\b", t, re.I)
     if m:
-        return f"{m[1].replace('.', ',')} {m[2]}"
+        return f"{m.group(1).replace('.', ',')} {m.group(2)}"
     return ""
 
 
@@ -541,27 +542,49 @@ def consultar_url_fija(page, url):
 
 # ================= OFERTAS Y NOVEDADES REALES =================
 
-def detectar_tipo_y_fechas(texto):
-    t = str(texto)
-    fechas = re.findall(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b", t)
-    fecha_fin = fechas[-1] if len(fechas) >= 2 else ""
+def extraer_vigencia_y_antes_despues(texto):
+    t = re.sub(r"\s+", " ", str(texto or "")).strip()
+    rango = re.search(
+        r"(\d{1,2}/\d{1,2}(?:/\d{2,4})?)\s*(?:-|–|a|al)\s*(\d{1,2}/\d{1,2}(?:/\d{2,4})?)",
+        t,
+    )
+    fecha_fin = rango.group(2) if rango else ""
+    if not fecha_fin:
+        m_hasta = re.search(r"\bhasta\s+(\d{1,2}/\d{1,2}(?:/\d{2,4})?)", t, re.I)
+        if m_hasta:
+            fecha_fin = m_hasta.group(1)
+
+    precios = [float(x.replace(",", ".")) for x in re.findall(r"(\d+[.,]\d{1,2})\s*€", t)]
+    precio_antes = precios[0] if len(precios) >= 2 else None
+    precio_actual = precios[-1] if precios else limpiar_numero_pack(t)
+
+    m_pct = re.search(r"(-?\d{1,2})\s*%", t)
+    pct = f"{m_pct.group(1)}%" if m_pct else ""
+    if not pct and precio_antes and precio_actual and precio_antes > precio_actual:
+        diff = round(precio_antes - precio_actual, 2)
+        pct = f"-{diff:.2f} €".replace(".", ",")
 
     t_low = t.lower()
-    if "3x2" in t_low or "3×2" in t_low:
+    if "fin de semana" in t_low or "finde" in t_low:
+        tipo = "Fin de semana"
+    elif "folleto" in t_low:
+        tipo = "Folleto"
+    elif "3x2" in t_low or "3×2" in t_low:
         tipo = "3×2"
-    elif "50%" in t_low or "70%" in t_low or "2ª" in t_low or "segunda" in t_low:
+    elif "2ª" in t_low or "segunda" in t_low or "50%" in t_low or "70%" in t_low:
         tipo = "Promo 2ª ud."
-    elif "%" in t_low or "dto" in t_low or "descuento" in t_low or "ahorra" in t_low:
-        tipo = "Descuento"
+    elif "bajada" in t_low or pct:
+        tipo = "Bajada"
     elif "novedad" in t_low or "nuevo" in t_low or "nueva" in t_low:
         tipo = "Novedad"
     else:
-        tipo = "Oferta"
-    return tipo, fecha_fin
+        tipo = "Promo general"
+
+    return tipo, fecha_fin, precio_antes, precio_actual, pct
 
 
 def actualizar_ofertas_y_novedades(sheet, page):
-    """Extrae promos/descuentos y novedades reales con precio e imagen cuando existan."""
+    """Captura novedades/bajadas en Mercadona, ofertas en Alcampo y antes/después en Ahorramás."""
     ws_of = obtener_o_crear_pestana(
         sheet,
         "Ofertas_Novedades",
@@ -571,30 +594,30 @@ def actualizar_ofertas_y_novedades(sheet, page):
     )
     hoy = datetime.now().strftime("%Y-%m-%d")
     filas_nuevas = []
-    vistas_claves = set()
+    vistas = set()
 
-    def add_promo(sup, tipo, titulo, detalle="", fecha_fin="", enlace="", precio="", imagen_url=""):
-        titulo_clean = re.sub(r"\s+", " ", str(titulo or "")).strip()
-        if es_texto_basura_promo(titulo_clean):
+    def add_item(sup, tipo, titulo, detalle="", fecha_fin="", enlace="", precio="", img=""):
+        t_clean = re.sub(r"\s+", " ", str(titulo or "")).strip()
+        if es_texto_basura_promo(t_clean):
             return
-        clave = (sup, normalizar_texto(titulo_clean)[:60])
-        if clave in vistas_claves:
+        key = (sup, normalizar_texto(t_clean)[:65])
+        if key in vistas:
             return
-        vistas_claves.add(clave)
+        vistas.add(key)
         filas_nuevas.append([
-            f"of_{abs(hash(clave)) % 1000000}",
+            f"of_{abs(hash(key)) % 1000000}",
             sup,
             tipo,
-            titulo_clean[:110],
-            detalle[:120],
+            t_clean[:120],
+            detalle[:140],
             fecha_fin,
             enlace,
             hoy,
             precio,
-            imagen_url,
+            img,
         ])
 
-    # 1) Mercadona: novedades, bajadas y productos destacados del catálogo
+    # 1) Mercadona: SOLO secciones explícitas de Novedades y Bajada de precio
     try:
         r = requests.get(
             f"https://tienda.mercadona.es/api/home/?lang=es&wh={CODIGO_POSTAL_MERCADONA}",
@@ -602,115 +625,130 @@ def actualizar_ofertas_y_novedades(sheet, page):
             timeout=15,
         )
         if r.status_code == 200:
-            data = r.json()
-            for sec in data.get("sections", []):
+            for sec in r.json().get("sections", []):
                 sec_title = str(sec.get("title", "")).strip()
-                items = sec.get("content", {}).get("items", [])
-                if not items:
+                sec_low = sec_title.lower()
+                if "novedad" not in sec_low and "bajada de precio" not in sec_low and "bajad" not in sec_low:
                     continue
-                es_promo_sec = any(k in sec_title.lower() for k in ("novedad", "bajad", "oferta", "nuevo", "destacad"))
-                if not es_promo_sec:
-                    continue
-                for item in items[:6]:
+                tipo = "Novedad" if "novedad" in sec_low else "Bajada"
+                for item in sec.get("content", {}).get("items", [])[:8]:
                     nombre = str(item.get("display_name", "")).strip()
+                    if not nombre:
+                        continue
                     pid = str(item.get("id", ""))
                     pi = item.get("price_instructions", {})
                     precio = pi.get("unit_price") or ""
                     fmt = formatear_tamano_mercadona(pi)
                     img = item.get("thumbnail", "")
-                    if nombre:
-                        tipo = "Novedad" if "novedad" in sec_title.lower() or "nuevo" in sec_title.lower() else "Oferta"
-                        add_promo(
-                            "Mercadona",
-                            tipo,
-                            nombre,
-                            fmt or sec_title,
-                            "",
-                            f"https://tienda.mercadona.es/product/{pid}/" if pid else "https://tienda.mercadona.es",
-                            precio,
-                            img,
-                        )
-    except Exception as e:
-        print(f"⚠️ Error leyendo novedades Mercadona: {e}")
-
-    # Si portada de Mercadona no trajo promos, tomar 6 productos recientes del catálogo con imagen y precio
-    if sum(1 for x in filas_nuevas if x[1] == "Mercadona") == 0:
-        try:
-            catalogo = cargar_catalogo_mercadona()
-            for prod in catalogo[:6]:
-                parsed = parsear_producto_mercadona(prod)
-                if parsed["titulo"] and parsed["precio_pack"]:
-                    add_promo(
+                    add_item(
                         "Mercadona",
-                        "Catálogo",
-                        parsed["titulo"],
-                        f"Ref: {parsed['precio_ref']} €/{parsed['unidad_ref']}" if parsed["precio_ref"] else "Catálogo Mercadona",
+                        tipo,
+                        nombre,
+                        f"{sec_title} · {fmt}".strip(" ·"),
                         "",
-                        f"https://tienda.mercadona.es/product/{parsed['id_o_url']}/",
-                        parsed["precio_pack"],
-                        parsed["imagen"],
+                        f"https://tienda.mercadona.es/product/{pid}/" if pid else "https://tienda.mercadona.es",
+                        precio,
+                        img,
                     )
-        except Exception:
-            pass
+    except Exception as e:
+        print(f"⚠️ Error leyendo Novedades/Bajadas Mercadona: {e}")
 
-    # 2) Alcampo: tarjetas de promociones con precio, %, 3x2 o fechas
+    # 2) Alcampo: sección de Ofertas (separa productos concretos de reglas generales)
     try:
         page.goto("https://www.compraonline.alcampo.es/promotions", wait_until="domcontentloaded", timeout=25000)
+        aceptar_cookies_si_existen(page)
         page.wait_for_timeout(2500)
+        for _ in range(3):
+            page.evaluate("window.scrollBy(0, 700)")
+            page.wait_for_timeout(700)
         soup = BeautifulSoup(page.content(), "html.parser")
         for card in soup.select("article, [data-test*='promo'], [class*='promo'], [class*='offer']"):
             txt = re.sub(r"\s+", " ", card.get_text(" ", strip=True))
-            if not re.search(r"(%|€|3x2|3×2|2ª|ahorra|dto|descuento|del\s+\d)", txt, re.I):
+            if not re.search(r"(%|€|3x2|3×2|2ª|folleto|fin de semana|ahorra|dto)", txt, re.I):
                 continue
-            tipo, f_fin = detectar_tipo_y_fechas(txt)
-            precio = limpiar_numero_pack(txt) or ""
-            img_el = card.find("img")
-            img = ""
-            if img_el:
-                img = img_el.get("src") or img_el.get("data-src") or ""
-                if img.startswith("/"):
-                    img = "https://www.compraonline.alcampo.es" + img
+            tipo, f_fin, p_antes, p_act, pct = extraer_vigencia_y_antes_despues(txt)
             a_el = card.find("a", href=True)
             href = a_el["href"] if a_el else "/promotions"
             url_full = href if href.startswith("http") else f"https://www.compraonline.alcampo.es{href}"
-            add_promo("Alcampo", tipo, txt, "Promoción Alcampo", f_fin, url_full, precio, img)
-            if sum(1 for x in filas_nuevas if x[1] == "Alcampo") >= 6:
-                break
-    except Exception as e:
-        print(f"⚠️ Error leyendo promociones Alcampo: {e}")
-
-    # 3) Ahorramás: tarjetas/tiles con descuento, % o bajada de precio
-    try:
-        page.goto("https://www.ahorramas.com/folletos/", wait_until="domcontentloaded", timeout=25000)
-        page.wait_for_timeout(2500)
-        soup = BeautifulSoup(page.content(), "html.parser")
-        for card in soup.select(".product-tile, .promo-tile, article, [class*='folleto']"):
-            txt = re.sub(r"\s+", " ", card.get_text(" ", strip=True))
-            if not re.search(r"(%|€|3x2|3×2|2ª|ahorra|dto|descuento|bajada|del\s+\d)", txt, re.I):
-                continue
-            tipo, f_fin = detectar_tipo_y_fechas(txt)
-            precio = limpiar_numero_pack(txt) or ""
+            es_producto = "/products/" in url_full and (p_act is not None)
             img_el = card.find("img")
             img = ""
-            if img_el:
+            if img_el and es_producto:
                 img = img_el.get("src") or img_el.get("data-src") or ""
                 if img.startswith("/"):
-                    img = "https://www.ahorramas.com" + img
-            a_el = card.find("a", href=True)
-            href = a_el["href"] if a_el else "/folletos/"
-            url_full = href if href.startswith("http") else f"https://www.ahorramas.com{href}"
-            add_promo("Ahorramás", tipo, txt, "Folleto / Oferta Ahorramás", f_fin, url_full, precio, img)
-            if sum(1 for x in filas_nuevas if x[1] == "Ahorramás") >= 6:
+                    img = "https://www.compraonline.alcampo.es" + img
+            det_partes = [tipo]
+            if pct:
+                det_partes.append(pct)
+            if p_antes and p_act:
+                det_partes.append(f"Antes {p_antes:.2f} € → {p_act:.2f} €")
+            add_item(
+                "Alcampo",
+                tipo if es_producto else "Promo general",
+                txt,
+                " · ".join(det_partes),
+                f_fin,
+                url_full,
+                p_act if es_producto else "",
+                img,
+            )
+            if sum(1 for x in filas_nuevas if x[1] == "Alcampo") >= 10:
                 break
     except Exception as e:
-        print(f"⚠️ Error leyendo folletos Ahorramás: {e}")
+        print(f"⚠️ Error leyendo Ofertas Alcampo: {e}")
+
+    # 3) Ahorramás: Ofertas y folletos con antes -> después, descuento y vigencia
+    for url_ah in ("https://www.ahorramas.com/ofertas/", "https://www.ahorramas.com/folletos/", "https://www.ahorramas.com/"):
+        try:
+            page.goto(url_ah, wait_until="domcontentloaded", timeout=25000)
+            aceptar_cookies_si_existen(page)
+            page.wait_for_timeout(2200)
+            for _ in range(3):
+                page.evaluate("window.scrollBy(0, 700)")
+                page.wait_for_timeout(700)
+            soup = BeautifulSoup(page.content(), "html.parser")
+            for tile in soup.select(".product-tile, .promo-tile, article, [class*='tile'], [class*='offer']"):
+                txt = re.sub(r"\s+", " ", tile.get_text(" ", strip=True))
+                if not re.search(r"(-\d+%|\d+\s*%|bajada de precio|3x2|3×2|2ª|ahorra|\d{1,2}/\d{1,2})", txt, re.I):
+                    continue
+                tipo, f_fin, p_antes, p_act, pct = extraer_vigencia_y_antes_despues(txt)
+                img_el = tile.find("img")
+                img = ""
+                if img_el:
+                    img = img_el.get("src") or img_el.get("data-src") or ""
+                    if img.startswith("/"):
+                        img = "https://www.ahorramas.com" + img
+                a_el = tile.find("a", href=True)
+                href = a_el["href"] if a_el else url_ah
+                url_full = href if href.startswith("http") else f"https://www.ahorramas.com{href}"
+                det_partes = []
+                if pct:
+                    det_partes.append(pct)
+                if p_antes and p_act:
+                    det_partes.append(f"Antes {p_antes:.2f} € → {p_act:.2f} €")
+                if not det_partes:
+                    det_partes.append("Oferta Ahorramás")
+                add_item(
+                    "Ahorramás",
+                    tipo,
+                    txt,
+                    " · ".join(det_partes),
+                    f_fin,
+                    url_full,
+                    p_act or "",
+                    img,
+                )
+                if sum(1 for x in filas_nuevas if x[1] == "Ahorramás") >= 10:
+                    break
+        except Exception as e:
+            print(f"⚠️ Error leyendo Ofertas Ahorramás ({url_ah}): {e}")
 
     if filas_nuevas:
         ws_of.clear()
         ws_of.update(values=[OFERTAS_HEADERS] + filas_nuevas, range_name="A1")
         print(f"🏷️ Guardadas {len(filas_nuevas)} ofertas/novedades.")
     else:
-        print("🏷️ No se detectaron promos limpias en esta pasada.")
+        print("🏷️ No se detectaron ofertas válidas en esta pasada.")
 
 
 # ================= FLUJO PRINCIPAL =================
