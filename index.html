@@ -201,7 +201,7 @@
       compraMode: localStorage.getItem("pickle_compra_mode") || "todo",
       focusSuper: localStorage.getItem("pickle_focus_super") || "",
       precioView: localStorage.getItem("pickle_precio_view") || "cards",
-      precioFilter: "Todos", recetaFilter: "Todas", ofertaSuperFilter: "Todos",
+      precioFilter: "Todos", recetaFilter: "Todas", ofertaSuperFilter: "Todos", ofertaTipoFilter: "Todos", ofertaSearch: "",
       activeTab: "menu", showQuitados: false, superMode: false, isSaving: false, zoomPromo: "none"
     };
 
@@ -286,6 +286,15 @@
       return h < 24 ? { label: "hoy", stale: false, hours: h } : { label: `hace ${Math.floor(h / 24)} d`, stale: h >= 168, hours: h };
     }
 
+    function parseFechaFinSort(f) {
+      const m = String(f || "").match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
+      if (!m) return 99999999;
+      const d = m[1].padStart(2, "0"), mo = m[2].padStart(2, "0");
+      let y = m[3] || "2026";
+      if (y.length === 2) y = "20" + y;
+      return Number(y + mo + d);
+    }
+
     function getRadarMovimientos() {
       const bajadas = [], subidas = [], reduflaciones = [];
       state.ingredientes.forEach(ing => SUPERS.forEach(sup => {
@@ -322,22 +331,79 @@
       else if (e.key === "/") { e.preventDefault(); document.getElementById(state.activeTab === "recetas" ? "searchReceta" : (state.activeTab === "compra" ? "searchCompra" : "searchPrecio"))?.focus(); }
     });
 
-    function openOfertasModal(superFilter = null) {
-      if (superFilter) state.ofertaSuperFilter = superFilter;
-      const { bajadas, subidas, reduflaciones } = getRadarMovimientos();
-      const fO = state.ofertasNovedades.filter(o => state.ofertaSuperFilter === "Todos" || String(o.supermercado) === state.ofertaSuperFilter);
-      const fB = bajadas.filter(x => state.ofertaSuperFilter === "Todos" || x.sup === state.ofertaSuperFilter);
-      const fR = reduflaciones.filter(x => state.ofertaSuperFilter === "Todos" || x.sup === state.ofertaSuperFilter);
-      const fS = subidas.filter(x => state.ofertaSuperFilter === "Todos" || x.sup === state.ofertaSuperFilter);
-      const chips = ["Todos", ...SUPERS].map(f => `<button type="button" onclick="openOfertasModal('${f}')" class="px-3 py-1 rounded-full text-xs font-medium border ${state.ofertaSuperFilter === f ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-[#fcf8f5] text-zinc-600 border-zinc-200'}">${f}</button>`).join("");
-      const ofHtml = fO.length ? `<div class="space-y-2"><span class="text-[10px] font-bold uppercase tracking-wider text-zinc-500 block">Ofertas y novedades (${fO.length})</span>${fO.slice(0, 16).map((o, idx) => `<div onclick="openOfertaDetalleModal('${escAttr(o.id || idx)}')" class="p-3 rounded-2xl border border-zinc-200/80 bg-white flex items-center gap-3 cursor-pointer hover:border-zinc-400 transition">${o.imagen_url ? `<img src="${escHtml(o.imagen_url)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-12 h-12 rounded-xl object-contain bg-[#fcf8f5] border border-zinc-100 p-0.5 shrink-0">` : `<div class="w-12 h-12 rounded-xl bg-[#fcf8f5] flex items-center justify-center text-sm shrink-0">🏷️</div>`}<div class="min-w-0 flex-1"><div class="flex items-center gap-1.5 flex-wrap"><span class="px-2 py-0.5 rounded-full bg-zinc-900 text-white text-[10px] font-semibold">${escHtml(o.supermercado || "")}</span><span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70 text-[10px] font-semibold">${escHtml(o.tipo || "Oferta")}</span>${o.fecha_fin ? `<span class="text-[10px] text-zinc-400">hasta ${escHtml(o.fecha_fin)}</span>` : ""}</div><p class="text-xs font-bold text-zinc-900 truncate mt-1">${escHtml(o.titulo || "")}</p><p class="text-[11px] text-zinc-500 truncate">${o.precio ? `<b>${formatEurNonZero(o.precio)}</b> · ` : ""}${escHtml(o.detalle || "")}</p></div><span class="text-xs font-semibold text-zinc-500 shrink-0">Ver</span></div>`).join("")}</div>` : "";
-      const bajHtml = fB.length ? `<div class="space-y-1.5"><span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">Bajadas en tu despensa</span>${fB.slice(0, 6).map(b => `<div onclick="closeModal(); openProductoZoom('${escAttr(b.ing.id)}', '${escAttr(b.sup)}')" class="p-2.5 rounded-2xl bg-emerald-50/75 border border-emerald-200/80 flex items-center justify-between gap-2 cursor-pointer"><p class="text-xs font-bold text-zinc-900 truncate">${escHtml(b.ing.nombre)} · ${escHtml(b.sup)}</p><span class="text-xs font-bold text-emerald-700 shrink-0">▼ ${formatEur(b.diff)}</span></div>`).join("")}</div>` : "";
-      const redHtml = fR.length ? `<div class="space-y-1.5"><span class="text-[10px] font-bold uppercase tracking-wider text-amber-700 block">Posible reduflación</span>${fR.slice(0, 5).map(r => `<div onclick="closeModal(); openProductoZoom('${escAttr(r.ing.id)}', '${escAttr(r.sup)}')" class="p-2.5 rounded-2xl bg-amber-50/80 border border-amber-200/80 flex items-center justify-between gap-2 cursor-pointer"><p class="text-xs font-semibold text-zinc-900 truncate">${escHtml(r.ing.nombre)} · ${escHtml(r.sup)}</p><span class="text-[10px] font-bold text-amber-800 shrink-0">${escHtml(r.prevFmt)} → ${escHtml(r.actFmt)}</span></div>`).join("")}</div>` : "";
-      const subHtml = fS.length ? `<div class="space-y-1.5"><span class="text-[10px] font-bold uppercase tracking-wider text-red-600 block">Subidas destacadas</span>${fS.slice(0, 5).map(s => `<div onclick="closeModal(); openProductoZoom('${escAttr(s.ing.id)}', '${escAttr(s.sup)}')" class="p-2.5 rounded-2xl bg-red-50/60 border border-red-200/70 flex items-center justify-between gap-2 cursor-pointer"><p class="text-xs font-semibold text-zinc-900 truncate">${escHtml(s.ing.nombre)} · ${escHtml(s.sup)}</p><span class="text-xs font-bold text-red-600 shrink-0">▲ +${formatEur(s.diff)}</span></div>`).join("")}</div>` : "";
+    function openOfertasModal(superFilter = null, tipoFilter = null) {
+      if (superFilter !== null) {
+        state.ofertaSuperFilter = superFilter;
+        state.ofertaTipoFilter = "Todos";
+      }
+      if (tipoFilter !== null) state.ofertaTipoFilter = tipoFilter;
+
+      const superChips = ["Todos", ...SUPERS].map(f => `<button type="button" onclick="openOfertasModal('${f}', null)" class="px-3 py-1 rounded-full text-xs font-medium border ${state.ofertaSuperFilter === f ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-[#fcf8f5] text-zinc-600 border-zinc-200'}">${f}</button>`).join("");
+
+      const baseO = state.ofertasNovedades.filter(o => state.ofertaSuperFilter === "Todos" || String(o.supermercado) === state.ofertaSuperFilter);
+      const tiposDisp = ["Todos", ...Array.from(new Set(baseO.map(o => String(o.tipo || "Oferta"))))];
+      const tipoChips = tiposDisp.length > 2 ? `<div class="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">${tiposDisp.map(t => `<button type="button" onclick="openOfertasModal(null, '${escAttr(t)}')" class="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium border ${state.ofertaTipoFilter === t ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-600 border-zinc-200'}">${escHtml(t)}</button>`).join("")}</div>` : "";
+
       openModal(
-        `<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><div><h2 class="text-base font-bold text-zinc-900">Ofertas y Novedades</h2><p class="text-[11px] text-zinc-500">Toca una tarjeta para verla aquí o añadirla</p></div><button onclick="closeModal()" class="text-xs font-semibold text-zinc-600 bg-zinc-100 px-3 py-1.5 rounded-xl">Cerrar</button></div>`,
-        `<div class="p-5 overflow-y-auto space-y-4"><div class="flex gap-1.5 flex-wrap">${chips}</div>${ofHtml + bajHtml + redHtml + subHtml || `<p class="text-xs text-zinc-400 text-center py-8">Sin ofertas ni novedades en esta pasada.</p>`}</div>`
+        `<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><div><h2 class="text-base font-bold text-zinc-900">Ofertas y Novedades</h2><p class="text-[11px] text-zinc-500">Agrupado por tipo y fecha más cercana</p></div><button onclick="closeModal()" class="text-xs font-semibold text-zinc-600 bg-zinc-100 px-3 py-1.5 rounded-xl">Cerrar</button></div>`,
+        `<div class="p-5 overflow-y-auto space-y-3.5">
+          <div class="flex gap-1.5 flex-wrap">${superChips}</div>
+          <input id="ofertaSearchInput" type="text" value="${escHtml(state.ofertaSearch)}" oninput="state.ofertaSearch = this.value; renderOfertasBody()" placeholder="Buscar en ofertas y novedades..." class="w-full border border-zinc-200 bg-[#fcf8f5] rounded-2xl px-3.5 py-2 text-xs focus:outline-none focus:border-zinc-900">
+          ${tipoChips}
+          <div id="ofertasBodyContainer" class="space-y-4"></div>
+        </div>`
       );
+      renderOfertasBody();
+    }
+
+    function renderOfertasBody() {
+      const box = document.getElementById("ofertasBodyContainer");
+      if (!box) return;
+      const q = (state.ofertaSearch || "").toLowerCase().trim();
+      const { bajadas, subidas, reduflaciones } = getRadarMovimientos();
+
+      const fO = state.ofertasNovedades
+        .filter(o => state.ofertaSuperFilter === "Todos" || String(o.supermercado) === state.ofertaSuperFilter)
+        .filter(o => state.ofertaTipoFilter === "Todos" || String(o.tipo || "Oferta") === state.ofertaTipoFilter)
+        .filter(o => !q || String(o.titulo || "").toLowerCase().includes(q) || String(o.detalle || "").toLowerCase().includes(q))
+        .sort((a, b) => parseFechaFinSort(a.fecha_fin) - parseFechaFinSort(b.fecha_fin));
+
+      const grouped = {};
+      fO.forEach(o => {
+        const key = String(o.tipo || "Oferta");
+        if (!grouped[key]) grouped[key] = [];
+        grouped[key].push(o);
+      });
+
+      const ofHtml = Object.entries(grouped).map(([tipo, items]) => `
+        <div class="space-y-2">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-500 block">${escHtml(tipo)} (${items.length})</span>
+          ${items.map((o, idx) => `
+            <div onclick="openOfertaDetalleModal('${escAttr(o.id || idx)}')" class="p-3 rounded-2xl border border-zinc-200/80 bg-white flex items-center gap-3 cursor-pointer hover:border-zinc-400 transition">
+              ${o.imagen_url ? `<img src="${escHtml(o.imagen_url)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-12 h-12 rounded-xl object-contain bg-[#fcf8f5] border border-zinc-100 p-0.5 shrink-0">` : `<div class="w-12 h-12 rounded-xl bg-[#fcf8f5] flex items-center justify-center text-sm shrink-0">🏷️</div>`}
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="px-2 py-0.5 rounded-full bg-zinc-900 text-white text-[10px] font-semibold">${escHtml(o.supermercado || "")}</span>
+                  ${o.fecha_fin ? `<span class="text-[10px] text-zinc-400">hasta ${escHtml(o.fecha_fin)}</span>` : ""}
+                </div>
+                <p class="text-xs font-bold text-zinc-900 truncate mt-1">${escHtml(o.titulo || "")}</p>
+                <p class="text-[11px] text-zinc-500 truncate">${o.precio ? `<b>${formatEurNonZero(o.precio)}</b> · ` : ""}${escHtml(o.detalle || "")}</p>
+              </div>
+              <span class="text-xs font-semibold text-zinc-500 shrink-0">Ver</span>
+            </div>
+          `).join("")}
+        </div>
+      `).join("");
+
+      const fB = bajadas.filter(x => (state.ofertaSuperFilter === "Todos" || x.sup === state.ofertaSuperFilter) && (!q || x.ing.nombre.toLowerCase().includes(q)));
+      const fR = reduflaciones.filter(x => (state.ofertaSuperFilter === "Todos" || x.sup === state.ofertaSuperFilter) && (!q || x.ing.nombre.toLowerCase().includes(q)));
+      const fS = subidas.filter(x => (state.ofertaSuperFilter === "Todos" || x.sup === state.ofertaSuperFilter) && (!q || x.ing.nombre.toLowerCase().includes(q)));
+
+      const bajHtml = fB.length && state.ofertaTipoFilter === "Todos" ? `<div class="space-y-1.5"><span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">Bajadas en tu despensa (${fB.length})</span>${fB.map(b => `<div onclick="closeModal(); openProductoZoom('${escAttr(b.ing.id)}', '${escAttr(b.sup)}')" class="p-2.5 rounded-2xl bg-emerald-50/75 border border-emerald-200/80 flex items-center justify-between gap-2 cursor-pointer"><p class="text-xs font-bold text-zinc-900 truncate">${escHtml(b.ing.nombre)} · ${escHtml(b.sup)}</p><span class="text-xs font-bold text-emerald-700 shrink-0">▼ ${formatEur(b.diff)}</span></div>`).join("")}</div>` : "";
+      const redHtml = fR.length && state.ofertaTipoFilter === "Todos" ? `<div class="space-y-1.5"><span class="text-[10px] font-bold uppercase tracking-wider text-amber-700 block">Posible reduflación (${fR.length})</span>${fR.map(r => `<div onclick="closeModal(); openProductoZoom('${escAttr(r.ing.id)}', '${escAttr(r.sup)}')" class="p-2.5 rounded-2xl bg-amber-50/80 border border-amber-200/80 flex items-center justify-between gap-2 cursor-pointer"><p class="text-xs font-semibold text-zinc-900 truncate">${escHtml(r.ing.nombre)} · ${escHtml(r.sup)}</p><span class="text-[10px] font-bold text-amber-800 shrink-0">${escHtml(r.prevFmt)} → ${escHtml(r.actFmt)}</span></div>`).join("")}</div>` : "";
+      const subHtml = fS.length && state.ofertaTipoFilter === "Todos" ? `<div class="space-y-1.5"><span class="text-[10px] font-bold uppercase tracking-wider text-red-600 block">Subidas destacadas (${fS.length})</span>${fS.map(s => `<div onclick="closeModal(); openProductoZoom('${escAttr(s.ing.id)}', '${escAttr(s.sup)}')" class="p-2.5 rounded-2xl bg-red-50/60 border border-red-200/70 flex items-center justify-between gap-2 cursor-pointer"><p class="text-xs font-semibold text-zinc-900 truncate">${escHtml(s.ing.nombre)} · ${escHtml(s.sup)}</p><span class="text-xs font-bold text-red-600 shrink-0">▲ +${formatEur(s.diff)}</span></div>`).join("")}</div>` : "";
+
+      box.innerHTML = (ofHtml + bajHtml + redHtml + subHtml) || `<p class="text-xs text-zinc-400 text-center py-8">Sin ofertas ni novedades para este filtro.</p>`;
     }
 
     function openOfertaDetalleModal(idOrIdx) {
@@ -373,7 +439,7 @@
     }
 
     function openProductoZoom(ingId, sup, promo = "none") {
-      const box = document.getElementById("modalContent");
+      const box = document.querySelector("#modalContent > div:last-child");
       const prevScroll = box ? box.scrollTop : 0;
       state.zoomPromo = promo;
       const ing = state.ingredientes.find(i => String(i.id) === String(ingId)), p = getPrecioObj(ingId);
