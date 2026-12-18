@@ -72,7 +72,7 @@
         <button onclick="openGlobalSearchModal()" title="Buscador global (Ctrl+K)" class="w-9 h-9 flex items-center justify-center rounded-2xl glass text-zinc-700 active:scale-95 transition">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z"/></svg>
         </button>
-        <button onclick="openOfertasModal()" title="Radar automático de cambios" class="relative w-9 h-9 flex items-center justify-center rounded-2xl glass text-zinc-700 text-xs active:scale-95 transition">
+        <button onclick="openOfertasModal()" title="Ofertas, folletos y novedades" class="relative w-9 h-9 flex items-center justify-center rounded-2xl glass text-zinc-700 text-xs active:scale-95 transition">
           <span>🏷️</span>
           <span id="ofertasBadgeDot" class="hidden absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500"></span>
         </button>
@@ -189,7 +189,7 @@
       </div>
       <div id="preciosRadarBanner" class="hidden rounded-2xl bg-emerald-50/85 border border-emerald-200/80 px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
         <span id="preciosRadarText" class="text-emerald-900 font-medium truncate"></span>
-        <button type="button" onclick="openOfertasModal()" class="shrink-0 font-bold text-emerald-800 underline">Ver radar</button>
+        <button type="button" onclick="openOfertasModal()" class="shrink-0 font-bold text-emerald-800 underline">Ver ofertas</button>
       </div>
       <div id="preciosFilterChips" class="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar"></div>
       <div id="preciosList" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
@@ -276,7 +276,7 @@
     <button id="toastUndoBtn" type="button" class="hidden px-2 py-0.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-semibold text-[11px]">Deshacer</button>
   </div>
 
-  <!-- MODAL GENÉRICO (CABECERA FIJA + CUERPO CON SCROLL) -->
+  <!-- MODAL GENÉRICO -->
   <div id="modalBackdrop" onclick="if(event.target === this) closeModal()" class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs hidden items-center justify-center p-3 sm:p-4">
     <div id="modalContent" class="bg-white w-full max-w-lg rounded-3xl max-h-[88vh] flex flex-col overflow-hidden border border-zinc-200/80"></div>
   </div>
@@ -293,7 +293,7 @@
       apiUrl: localStorage.getItem("pickle_api_url") || "",
       apiKey: localStorage.getItem("pickle_api_key") || "",
       ingredientes: [], precios: [], candidatos: [], recetas: [], menu: [],
-      historialCompras: [], plantillasMenu: [], historialPrecios: [], logsScraper: [],
+      historialCompras: [], plantillasMenu: [], historialPrecios: [], logsScraper: [], ofertasNovedades: [],
       checkedIds: JSON.parse(localStorage.getItem("pickle_checked") || "{}"),
       extrasCompra: JSON.parse(localStorage.getItem("pickle_extras_compra") || "{}"),
       libresCompra: JSON.parse(localStorage.getItem("pickle_libres_compra") || "[]"),
@@ -362,7 +362,8 @@
         localStorage.setItem("pickle_data_cache", JSON.stringify({
           ts: Date.now(), ingredientes: state.ingredientes, precios: state.precios, candidatos: state.candidatos,
           recetas: state.recetas, menu: state.menu, historialCompras: state.historialCompras,
-          plantillasMenu: state.plantillasMenu, historialPrecios: state.historialPrecios, logsScraper: state.logsScraper
+          plantillasMenu: state.plantillasMenu, historialPrecios: state.historialPrecios,
+          logsScraper: state.logsScraper, ofertasNovedades: state.ofertasNovedades
         }));
       } catch {}
     }
@@ -374,7 +375,7 @@
         state.ingredientes = c.ingredientes || []; state.precios = c.precios || []; state.candidatos = c.candidatos || [];
         state.recetas = (c.recetas || []).map(r => ({ ...r, ingredientes: Array.isArray(r.ingredientes) ? r.ingredientes : safeJsonParse(r.ingredientes_json, []) }));
         state.menu = c.menu || []; state.historialCompras = c.historialCompras || []; state.plantillasMenu = c.plantillasMenu || [];
-        state.historialPrecios = c.historialPrecios || []; state.logsScraper = c.logsScraper || [];
+        state.historialPrecios = c.historialPrecios || []; state.logsScraper = c.logsScraper || []; state.ofertasNovedades = c.ofertasNovedades || [];
         normalizeExtrasCompra(); renderAll(); return true;
       } catch { return false; }
     }
@@ -446,7 +447,7 @@
 
       const oDot = document.getElementById("ofertasBadgeDot");
       const { bajadas, reduflaciones } = getRadarMovimientos();
-      if (oDot) oDot.classList.toggle("hidden", !(bajadas.length > 0 || reduflaciones.length > 0));
+      if (oDot) oDot.classList.toggle("hidden", !(state.ofertasNovedades.length > 0 || bajadas.length > 0 || reduflaciones.length > 0));
     }
 
     window.addEventListener("DOMContentLoaded", () => {
@@ -473,10 +474,11 @@
       else if (e.key === "/") { e.preventDefault(); document.getElementById(state.activeTab === "recetas" ? "searchReceta" : (state.activeTab === "compra" ? "searchCompra" : "searchPrecio"))?.focus(); }
     });
 
-    // --- RADAR AUTOMÁTICO DE CAMBIOS ---
+    // --- OFERTAS, FOLLETOS, NOVEDADES Y RADAR AUTOMÁTICO ---
     function openOfertasModal(superFilter = null) {
       if (superFilter) state.ofertaSuperFilter = superFilter;
       const { bajadas, subidas, minimos, reduflaciones } = getRadarMovimientos();
+      const fO = state.ofertasNovedades.filter(o => state.ofertaSuperFilter === "Todos" || String(o.supermercado) === state.ofertaSuperFilter);
       const fB = bajadas.filter(x => state.ofertaSuperFilter === "Todos" || x.sup === state.ofertaSuperFilter);
       const fS = subidas.filter(x => state.ofertaSuperFilter === "Todos" || x.sup === state.ofertaSuperFilter);
       const fR = reduflaciones.filter(x => state.ofertaSuperFilter === "Todos" || x.sup === state.ofertaSuperFilter);
@@ -484,15 +486,20 @@
 
       const chipsHtml = ["Todos", ...SUPERS].map(f => `<button type="button" onclick="openOfertasModal('${f}')" class="px-3 py-1 rounded-full text-xs font-medium border ${state.ofertaSuperFilter === f ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-[#fcf8f5] text-zinc-600 border-zinc-200'}">${f}</button>`).join("");
 
-      const secBaj = fB.length ? `<div class="space-y-1.5"><span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">Bajadas de precio</span>${fB.slice(0, 8).map(b => `<div onclick="closeModal(); openProductoZoom('${escAttr(b.ing.id)}', '${escAttr(b.sup)}')" class="p-2.5 rounded-2xl bg-emerald-50/75 border border-emerald-200/80 flex items-center justify-between gap-2 cursor-pointer"><div class="min-w-0"><p class="text-xs font-bold text-zinc-900 truncate">${escHtml(b.ing.nombre)} <span class="text-zinc-500 font-normal">· ${escHtml(b.sup)}</span></p>${b.esMinimo ? `<span class="text-[10px] font-semibold text-emerald-800">★ Mínimo histórico</span>` : ""}</div><span class="text-xs font-bold text-emerald-700 shrink-0">▼ ${formatEur(b.diff)}</span></div>`).join("")}</div>` : "";
+      const secOf = fO.length ? `<div class="space-y-1.5"><span class="text-[10px] font-bold uppercase tracking-wider text-zinc-500 block">Folletos, promos y novedades (${fO.length})</span>${fO.slice(0, 14).map(o => {
+        const enlace = String(o.enlace || "").trim();
+        return `<div class="p-3 rounded-2xl border border-zinc-200/80 bg-white space-y-1"><div class="flex items-start justify-between gap-2"><div class="min-w-0"><div class="flex items-center gap-1.5 flex-wrap"><span class="px-2 py-0.5 rounded-full bg-zinc-900 text-white text-[10px] font-semibold">${escHtml(o.supermercado || "")}</span><span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70 text-[10px] font-semibold">${escHtml(o.tipo || "Oferta")}</span>${o.fecha_fin ? `<span class="text-[10px] text-zinc-400">hasta ${escHtml(o.fecha_fin)}</span>` : ""}</div><p class="text-xs font-bold text-zinc-900 mt-1">${escHtml(o.titulo || "")}</p>${o.detalle ? `<p class="text-[11px] text-zinc-500">${escHtml(o.detalle)}</p>` : ""}</div>${enlace.startsWith("http") ? `<a href="${escHtml(enlace)}" target="_blank" rel="noopener" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#fcf8f5] border border-zinc-200 text-[10px] font-semibold text-zinc-800">Ver ↗</a>` : ""}</div></div>`;
+      }).join("")}</div>` : "";
+
+      const secBaj = fB.length ? `<div class="space-y-1.5"><span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">Bajadas en tu despensa</span>${fB.slice(0, 6).map(b => `<div onclick="closeModal(); openProductoZoom('${escAttr(b.ing.id)}', '${escAttr(b.sup)}')" class="p-2.5 rounded-2xl bg-emerald-50/75 border border-emerald-200/80 flex items-center justify-between gap-2 cursor-pointer"><div class="min-w-0"><p class="text-xs font-bold text-zinc-900 truncate">${escHtml(b.ing.nombre)} <span class="text-zinc-500 font-normal">· ${escHtml(b.sup)}</span></p>${b.esMinimo ? `<span class="text-[10px] font-semibold text-emerald-800">★ Mínimo histórico</span>` : ""}</div><span class="text-xs font-bold text-emerald-700 shrink-0">▼ ${formatEur(b.diff)}</span></div>`).join("")}</div>` : "";
       const secRed = fR.length ? `<div class="space-y-1.5"><span class="text-[10px] font-bold uppercase tracking-wider text-amber-700 block">Posible reduflación</span>${fR.slice(0, 6).map(r => `<div onclick="closeModal(); openProductoZoom('${escAttr(r.ing.id)}', '${escAttr(r.sup)}')" class="p-2.5 rounded-2xl bg-amber-50/80 border border-amber-200/80 flex items-center justify-between gap-2 cursor-pointer"><p class="text-xs font-semibold text-zinc-900 truncate">${escHtml(r.ing.nombre)} · ${escHtml(r.sup)}</p><span class="text-[10px] font-bold text-amber-800 shrink-0">${escHtml(r.prevFmt)} → ${escHtml(r.actFmt)}</span></div>`).join("")}</div>` : "";
       const secSub = fS.length ? `<div class="space-y-1.5"><span class="text-[10px] font-bold uppercase tracking-wider text-red-600 block">Subidas destacadas</span>${fS.slice(0, 6).map(s => `<div onclick="closeModal(); openProductoZoom('${escAttr(s.ing.id)}', '${escAttr(s.sup)}')" class="p-2.5 rounded-2xl bg-red-50/60 border border-red-200/70 flex items-center justify-between gap-2 cursor-pointer"><p class="text-xs font-semibold text-zinc-900 truncate">${escHtml(s.ing.nombre)} · ${escHtml(s.sup)}</p><span class="text-xs font-bold text-red-600 shrink-0">▲ +${formatEur(s.diff)}</span></div>`).join("")}</div>` : "";
       const secMin = (!fB.length && fM.length) ? `<div class="space-y-1.5"><span class="text-[10px] font-bold uppercase tracking-wider text-zinc-500 block">En mínimo histórico</span>${fM.slice(0, 6).map(m => `<div onclick="closeModal(); openProductoZoom('${escAttr(m.ing.id)}', '${escAttr(m.sup)}')" class="p-2.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200/70 flex items-center justify-between gap-2 cursor-pointer"><p class="text-xs font-semibold text-zinc-900 truncate">${escHtml(m.ing.nombre)} · ${escHtml(m.sup)}</p><span class="text-xs font-bold text-zinc-900 shrink-0">${formatEur(m.actual)}</span></div>`).join("")}</div>` : "";
 
-      const body = (secBaj + secRed + secSub + secMin) || `<p class="text-xs text-zinc-400 text-center py-8">Sin movimientos detectados todavía. Cuando el scraper registre bajadas, subidas o cambios de formato aparecerán aquí solos.</p>`;
+      const body = (secOf + secBaj + secRed + secSub + secMin) || `<p class="text-xs text-zinc-400 text-center py-8">Sin ofertas ni movimientos detectados todavía. Se rellenan solos al ejecutar el scraper ⚡.</p>`;
 
       openModal(
-        `<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><div><h2 class="text-base font-bold text-zinc-900">Radar automático</h2><p class="text-[11px] text-zinc-500">Calculado desde el histórico del scraper</p></div><button onclick="closeModal()" class="text-xs font-semibold text-zinc-600 bg-zinc-100 px-3 py-1.5 rounded-xl">Cerrar</button></div>`,
+        `<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><div><h2 class="text-base font-bold text-zinc-900">Ofertas y Novedades</h2><p class="text-[11px] text-zinc-500">Folletos, novedades y cambios del scraper</p></div><button onclick="closeModal()" class="text-xs font-semibold text-zinc-600 bg-zinc-100 px-3 py-1.5 rounded-xl">Cerrar</button></div>`,
         `<div class="p-5 overflow-y-auto space-y-4"><div class="flex gap-1.5 flex-wrap">${chipsHtml}</div>${body}</div>`
       );
     }
@@ -594,7 +601,7 @@
           state.ingredientes = json.data.ingredientes || []; state.precios = json.data.precios || []; state.candidatos = json.data.candidatos || [];
           state.recetas = (json.data.recetas || []).map(r => ({ ...r, ingredientes: safeJsonParse(r.ingredientes_json, []) }));
           state.menu = json.data.menu || []; state.historialCompras = json.data.historial_compras || []; state.plantillasMenu = json.data.plantillas_menu || [];
-          state.historialPrecios = json.data.historial_precios || []; state.logsScraper = json.data.logs_scraper || [];
+          state.historialPrecios = json.data.historial_precios || []; state.logsScraper = json.data.logs_scraper || []; state.ofertasNovedades = json.data.ofertas_novedades || [];
           const cs = json.data.compra_state;
           if (cs && typeof cs === "object" && Object.keys(cs).length > 0) {
             if (cs.extrasCompra && typeof cs.extrasCompra === "object") { state.extrasCompra = cs.extrasCompra; localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra)); }
@@ -936,7 +943,7 @@
     function renderPrecios() {
       const radar = document.getElementById("preciosRadarBanner"), rTxt = document.getElementById("preciosRadarText"), { bajadas, reduflaciones } = getRadarMovimientos();
       if (radar && rTxt) {
-        if (bajadas.length || reduflaciones.length) { radar.classList.remove("hidden"); rTxt.textContent = `${bajadas.length} bajada(s) · ${reduflaciones.length} cambio(s) de formato`; }
+        if (state.ofertasNovedades.length || bajadas.length || reduflaciones.length) { radar.classList.remove("hidden"); rTxt.textContent = `${state.ofertasNovedades.length} oferta(s)/novedad(es) · ${bajadas.length} bajada(s)`; }
         else radar.classList.add("hidden");
       }
       document.getElementById("preciosFilterChips").innerHTML = FILTROS_PRECIOS.map(f => `<button type="button" onclick="setPrecioFilter('${f}')" class="shrink-0 px-3 py-1.5 rounded-full text-xs font-medium border transition ${state.precioFilter === f ? "bg-zinc-900 text-white border-zinc-900" : "bg-white/80 text-zinc-600 border-zinc-200/80 hover:border-zinc-400"}">${f}</button>`).join("");
