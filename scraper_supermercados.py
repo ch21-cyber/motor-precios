@@ -164,7 +164,6 @@ def extraer_formato_corto(titulo):
 
 
 def reintentar_con_backoff(fn, intentos=2, espera_base=2.5, etiqueta=""):
-    """Ejecuta una función con reintentos y espera exponencial."""
     ultimo_error = None
     for intento in range(1, intentos + 1):
         try:
@@ -515,11 +514,119 @@ def consultar_url_fija(page, url):
     return extraer_ficha_html(page.content(), url.strip())
 
 
+# ================= OFERTAS Y NOVEDADES =================
+
+def actualizar_ofertas_y_novedades(sheet, page):
+    """Rastrea novedades de Mercadona y cabeceras de ofertas en Alcampo/Ahorramás."""
+    ws_of = obtener_o_crear_pestana(
+        sheet,
+        "Ofertas_Novedades",
+        filas=500,
+        cols=8,
+        headers=["id", "supermercado", "tipo", "titulo", "detalle", "fecha_fin", "enlace", "fecha_alta"],
+    )
+    hoy = datetime.now().strftime("%Y-%m-%d")
+    filas_nuevas = []
+
+    # 1) Mercadona: novedades y bajadas de la API pública
+    try:
+        r = requests.get(
+            f"https://tienda.mercadona.es/api/home/?lang=es&wh={CODIGO_POSTAL_MERCADONA}",
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=15,
+        )
+        if r.status_code == 200:
+            data = r.json()
+            for sec in data.get("sections", []):
+                nombre_sec = str(sec.get("title", "")).lower()
+                if "novedad" in nombre_sec or "bajad" in nombre_sec:
+                    tipo = "Novedad" if "novedad" in nombre_sec else "Bajada de precio"
+                    for item in sec.get("content", {}).get("items", [])[:6]:
+                        titulo = str(item.get("display_name", "")).strip()
+                        pid = str(item.get("id", ""))
+                        if not titulo:
+                            continue
+                        filas_nuevas.append([
+                            f"of_m_{pid}",
+                            "Mercadona",
+                            tipo,
+                            titulo,
+                            "Detectado en portada de Mercadona",
+                            "",
+                            f"https://tienda.mercadona.es/product/{pid}/" if pid else "https://tienda.mercadona.es",
+                            hoy,
+                        ])
+    except Exception as e:
+        print(f"⚠️ Error leyendo novedades Mercadona: {e}")
+
+    # 2) Ahorramás: página de folletos / ofertas
+    try:
+        page.goto("https://www.ahorramas.com/folletos/", wait_until="domcontentloaded", timeout=25000)
+        page.wait_for_timeout(2000)
+        soup = BeautifulSoup(page.content(), "html.parser")
+        vistos = set()
+        for a in soup.select("a[href*='folleto'], a[href*='oferta']"):
+            txt = a.get_text(" ", strip=True)
+            href = a.get("href", "")
+            if len(txt) < 8 or txt in vistos:
+                continue
+            vistos.add(txt)
+            url_full = href if href.startswith("http") else f"https://www.ahorramas.com{href}"
+            filas_nuevas.append([
+                f"of_ah_{abs(hash(txt)) % 100000}",
+                "Ahorramás",
+                "Folleto / Oferta",
+                txt[:90],
+                "Promo activa en Ahorramás",
+                "",
+                url_full,
+                hoy,
+            ])
+            if len(vistos) >= 5:
+                break
+    except Exception as e:
+        print(f"⚠️ Error leyendo folletos Ahorramás: {e}")
+
+    # 3) Alcampo: sección de promociones
+    try:
+        page.goto("https://www.compraonline.alcampo.es/promotions", wait_until="domcontentloaded", timeout=25000)
+        page.wait_for_timeout(2500)
+        soup = BeautifulSoup(page.content(), "html.parser")
+        vistos = set()
+        for el in soup.select("h2, h3, a[href*='promotion'], a[href*='offer']"):
+            txt = el.get_text(" ", strip=True)
+            if len(txt) < 10 or len(txt) > 90 or txt in vistos:
+                continue
+            vistos.add(txt)
+            filas_nuevas.append([
+                f"of_al_{abs(hash(txt)) % 100000}",
+                "Alcampo",
+                "Oferta",
+                txt,
+                "Promo activa en Alcampo",
+                "",
+                "https://www.compraonline.alcampo.es/promotions",
+                hoy,
+            ])
+            if len(vistos) >= 5:
+                break
+    except Exception as e:
+        print(f"⚠️ Error leyendo promociones Alcampo: {e}")
+
+    if filas_nuevas:
+        ws_of.clear()
+        ws_of.update(
+            values=[["id", "supermercado", "tipo", "titulo", "detalle", "fecha_fin", "enlace", "fecha_alta"]] + filas_nuevas,
+            range_name="A1",
+        )
+        print(f"🏷️ Guardadas {len(filas_nuevas)} ofertas/novedades.")
+
+
 # ================= FLUJO PRINCIPAL =================
 
 def main():
     modo = f"INDIVIDUAL ({TARGET_ING_ID})" if TARGET_ING_ID else "COMPLETO"
-    print(f"🚀 Iniciando rastreo [{modo}] con histórico y logs...")
+    print(f"🚀 Iniciando rastreo [{modo}] con histórico, logs y ofertas...")
     sheet = conectar_google_sheets()
     ws_base = sheet.worksheet("Ingredientes_Base")
     ws_dest = sheet.worksheet("Precios_Actuales")
@@ -543,7 +650,6 @@ def main():
     if len(filas) < 2:
         return
 
-    # Cargar filas previas por si es rastreo de 1 solo producto
     dest_prev_rows = ws_dest.get_all_values()
     dest_prev_map = {}
     if len(dest_prev_rows) > 1:
@@ -584,7 +690,6 @@ def main():
                 ing_id = f"ing_{idx-1:02d}"
                 ws_base.update_cell(idx, 1, ing_id)
 
-            # Si se pidió rastrear solo 1 producto, conservar el resto tal cual
             if TARGET_ING_ID and ing_id.strip() != TARGET_ING_ID:
                 if ing_id.strip() in dest_prev_map:
                     resultados_actuales.append(dest_prev_map[ing_id.strip()][:15])
@@ -709,7 +814,6 @@ def main():
             t_ahor = info_ahor["titulo"] if info_ahor else "-"
             i_ahor = info_ahor["imagen"] if info_ahor else ""
 
-            # Guardar en histórico cada súper con precio válido (#9)
             for sup_name, p_val, r_val, t_val in [
                 ("Mercadona", p_merc, r_merc, t_merc),
                 ("Alcampo", p_alca, r_alca, t_alca),
@@ -749,6 +853,9 @@ def main():
             ])
             time.sleep(random.uniform(0.6, 1.1))
 
+        if not TARGET_ING_ID:
+            actualizar_ofertas_y_novedades(sheet, page)
+
         browser.close()
 
     ws_dest.clear()
@@ -783,7 +890,7 @@ def main():
     if nuevas_filas_logs:
         ws_logs.append_rows(nuevas_filas_logs, value_input_option="USER_ENTERED")
 
-    print("✅ ¡Precios, candidatos, histórico y logs actualizados!")
+    print("✅ ¡Precios, candidatos, histórico, logs y ofertas actualizados!")
 
 
 if __name__ == "__main__":
