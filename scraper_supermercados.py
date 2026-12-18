@@ -85,11 +85,13 @@ def normalizar_texto(texto):
 
 def es_texto_basura_promo(texto):
     t_norm = normalizar_texto(texto)
-    if len(t_norm) < 6 or len(t_norm) > 150:
+    if len(t_norm) < 4 or len(t_norm) > 150:
         return True
     if t_norm in BLACKLIST_PROMOS:
         return True
     if any(b in t_norm for b in ("iniciar sesion", "politica de cookies", "todos los derechos", "atencion al cliente")):
+        return True
+    if re.match(r"^bajada de precio a\s*\d+[.,]\d{1,2}\s*€?", t_norm):
         return True
     return False
 
@@ -583,8 +585,23 @@ def extraer_vigencia_y_antes_despues(texto):
     return tipo, fecha_fin, precio_antes, precio_actual, pct
 
 
+def extraer_nombre_tile_ahorramas(tile):
+    for sel in (".pdp-link a", ".product-name", "a[data-testid*='name']", "h2", "h3", "a[title]"):
+        el = tile.select_one(sel)
+        if el:
+            txt = re.sub(r"\s+", " ", el.get("title") or el.get_text(" ", strip=True)).strip()
+            if txt and not re.match(r"^(bajada de precio|añadir a la cesta|ver todos)", txt, re.I):
+                return txt[:110]
+    img = tile.find("img")
+    if img and img.get("alt"):
+        alt = re.sub(r"\s+", " ", img["alt"]).strip()
+        if len(alt) >= 4:
+            return alt[:110]
+    return ""
+
+
 def actualizar_ofertas_y_novedades(sheet, page):
-    """Captura novedades/bajadas en Mercadona, ofertas en Alcampo y antes/después en Ahorramás."""
+    """Captura novedades/bajadas en Mercadona, promos/productos en Alcampo y productos con antes/después en Ahorramás."""
     ws_of = obtener_o_crear_pestana(
         sheet,
         "Ofertas_Novedades",
@@ -697,7 +714,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
     except Exception as e:
         print(f"⚠️ Error leyendo Ofertas Alcampo: {e}")
 
-    # 3) Ahorramás: Ofertas y folletos con antes -> después, descuento y vigencia
+    # 3) Ahorramás: Ofertas y folletos exigiendo nombre de producto real
     for url_ah in ("https://www.ahorramas.com/ofertas/", "https://www.ahorramas.com/folletos/", "https://www.ahorramas.com/"):
         try:
             page.goto(url_ah, wait_until="domcontentloaded", timeout=25000)
@@ -710,6 +727,9 @@ def actualizar_ofertas_y_novedades(sheet, page):
             for tile in soup.select(".product-tile, .promo-tile, article, [class*='tile'], [class*='offer']"):
                 txt = re.sub(r"\s+", " ", tile.get_text(" ", strip=True))
                 if not re.search(r"(-\d+%|\d+\s*%|bajada de precio|3x2|3×2|2ª|ahorra|\d{1,2}/\d{1,2})", txt, re.I):
+                    continue
+                nombre_prod = extraer_nombre_tile_ahorramas(tile)
+                if not nombre_prod:
                     continue
                 tipo, f_fin, p_antes, p_act, pct = extraer_vigencia_y_antes_despues(txt)
                 img_el = tile.find("img")
@@ -731,7 +751,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 add_item(
                     "Ahorramás",
                     tipo,
-                    txt,
+                    nombre_prod,
                     " · ".join(det_partes),
                     f_fin,
                     url_full,
