@@ -16,6 +16,7 @@ from bs4 import BeautifulSoup
 SHEET_NAME = "Pickle_Precios_DB"
 CODIGO_POSTAL_MERCADONA = "28038"
 TOP_N_CANDIDATOS = 6
+MAX_PROMOS_POR_SUPER = 50
 TARGET_ING_ID = os.environ.get("TARGET_ING_ID", "").strip()
 
 SINONIMOS = {
@@ -89,7 +90,10 @@ def es_texto_basura_promo(texto):
         return True
     if t_norm in BLACKLIST_PROMOS:
         return True
-    if any(b in t_norm for b in ("iniciar sesion", "politica de cookies", "todos los derechos", "atencion al cliente", "wishlist-addproduct")):
+    if any(b in t_norm for b in (
+        "iniciar sesion", "politica de cookies", "todos los derechos",
+        "atencion al cliente", "wishlist-addproduct"
+    )):
         return True
     if re.match(r"^bajada de precio a\s*\d+[.,]\d{1,2}\s*€?", t_norm):
         return True
@@ -564,6 +568,7 @@ def consultar_url_fija(page, url):
 
 def extraer_vigencia_y_antes_despues(texto):
     t = re.sub(r"\s+", " ", str(texto or "")).strip()
+
     rango = re.search(
         r"(\d{1,2}/\d{1,2}(?:/\d{2,4})?)\s*(?:-|–|a|al)\s*(\d{1,2}/\d{1,2}(?:/\d{2,4})?)",
         t,
@@ -574,9 +579,28 @@ def extraer_vigencia_y_antes_despues(texto):
         if m_hasta:
             fecha_fin = m_hasta.group(1)
 
-    precios = [float(x.replace(",", ".")) for x in re.findall(r"(\d+[.,]\d{1,2})\s*€", t)]
-    precio_antes = precios[0] if len(precios) >= 2 else None
-    precio_actual = precios[-1] if precios else limpiar_numero_pack(t)
+    # Limpiar precios de referencia (€/kg, €/kilo, €/l...) ANTES de extraer pack/antes
+    t_sin_ref = re.sub(
+        r"\d+[.,]\d{1,2}\s*€?\s*/\s*(kg|kilo|l|litro|ud|unidad|100\s*g|100\s*ml)",
+        " ",
+        t,
+        flags=re.I,
+    )
+    # Quitar también cualquier precio tachado de €/kilo pegado antes del precio/kilo
+    t_sin_ref = re.sub(
+        r"\d+[.,]\d{1,2}\s*€\s+\d+[.,]\d{1,2}\s*€\s*/\s*(kg|kilo|l|litro)",
+        " ",
+        t_sin_ref,
+        flags=re.I,
+    )
+
+    precios = [float(x.replace(",", ".")) for x in re.findall(r"(\d+[.,]\d{1,2})\s*€", t_sin_ref)]
+    precio_actual = precios[-1] if precios else limpiar_numero_pack(t_sin_ref)
+    precio_antes = None
+    if len(precios) >= 2:
+        candidato_antes = precios[0]
+        if precio_actual and candidato_antes > precio_actual and candidato_antes <= (precio_actual * 3):
+            precio_antes = candidato_antes
 
     m_pct = re.search(r"(-?\d{1,2})\s*%", t)
     pct = f"{m_pct.group(1)}%" if m_pct else ""
@@ -667,7 +691,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 if "novedad" not in sec_low and "bajad" not in sec_low and "nuevo" not in sec_low:
                     continue
                 tipo = "Novedad" if "novedad" in sec_low or "nuevo" in sec_low else "Bajada"
-                for item in sec.get("content", {}).get("items", [])[:8]:
+                for item in sec.get("content", {}).get("items", [])[:MAX_PROMOS_POR_SUPER]:
                     nombre = str(item.get("display_name", "")).strip()
                     if not nombre:
                         continue
@@ -697,8 +721,8 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 timeout=25000,
             )
             page.wait_for_timeout(3000)
-            for _ in range(3):
-                page.evaluate("window.scrollBy(0, 700)")
+            for _ in range(5):
+                page.evaluate("window.scrollBy(0, 800)")
                 page.wait_for_timeout(700)
             soup = BeautifulSoup(page.content(), "html.parser")
             for card in soup.select("[data-test*='product'], .product-cell, article"):
@@ -715,18 +739,18 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 a_el = card.find("a", href=True)
                 enlace = limpiar_enlace_promo(a_el["href"] if a_el else "", "https://tienda.mercadona.es")
                 add_item("Mercadona", "Novedad", nombre, "Novedades Mercadona", "", enlace, precio, img)
-                if sum(1 for x in filas_nuevas if x[1] == "Mercadona") >= 8:
+                if sum(1 for x in filas_nuevas if x[1] == "Mercadona") >= MAX_PROMOS_POR_SUPER:
                     break
         except Exception as e:
             print(f"⚠️ Error Playwright Mercadona novedades: {e}")
 
-    # 2) Alcampo: promos/ofertas (sin meter imagen de producto si es regla general)
+    # 2) Alcampo: promos/ofertas (hasta MAX_PROMOS_POR_SUPER)
     try:
         page.goto("https://www.compraonline.alcampo.es/promotions", wait_until="domcontentloaded", timeout=25000)
         aceptar_cookies_si_existen(page)
         page.wait_for_timeout(2500)
-        for _ in range(3):
-            page.evaluate("window.scrollBy(0, 700)")
+        for _ in range(5):
+            page.evaluate("window.scrollBy(0, 800)")
             page.wait_for_timeout(700)
         soup = BeautifulSoup(page.content(), "html.parser")
         for card in soup.select("article, [data-test*='promo'], [class*='promo'], [class*='offer']"):
@@ -754,7 +778,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 p_act if es_producto else "",
                 img,
             )
-            if sum(1 for x in filas_nuevas if x[1] == "Alcampo") >= 10:
+            if sum(1 for x in filas_nuevas if x[1] == "Alcampo") >= MAX_PROMOS_POR_SUPER:
                 break
     except Exception as e:
         print(f"⚠️ Error leyendo Ofertas Alcampo: {e}")
@@ -765,8 +789,8 @@ def actualizar_ofertas_y_novedades(sheet, page):
             page.goto(url_ah, wait_until="domcontentloaded", timeout=25000)
             aceptar_cookies_si_existen(page)
             page.wait_for_timeout(2200)
-            for _ in range(3):
-                page.evaluate("window.scrollBy(0, 700)")
+            for _ in range(5):
+                page.evaluate("window.scrollBy(0, 800)")
                 page.wait_for_timeout(700)
             soup = BeautifulSoup(page.content(), "html.parser")
             for tile in soup.select(".product-tile, .promo-tile, article, [class*='tile'], [class*='offer']"):
@@ -789,7 +813,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 if not det_partes:
                     det_partes.append("Oferta Ahorramás")
                 add_item("Ahorramás", tipo, nombre_prod, " · ".join(det_partes), f_fin, url_full, p_act or "", img)
-                if sum(1 for x in filas_nuevas if x[1] == "Ahorramás") >= 10:
+                if sum(1 for x in filas_nuevas if x[1] == "Ahorramás") >= MAX_PROMOS_POR_SUPER:
                     break
         except Exception as e:
             print(f"⚠️ Error leyendo Ofertas Ahorramás ({url_ah}): {e}")
