@@ -100,11 +100,18 @@ def es_texto_basura_promo(texto):
     return False
 
 
-def es_imagen_basura_promo(url):
+def es_imagen_basura_promo(url, alt=""):
     u = str(url or "").lower().strip()
+    a = str(alt or "").lower().strip()
     if not u or u.startswith("data:image/svg"):
         return True
-    return any(k in u for k in ("wishlist", "scale", "bascula", "placeholder", "no-image", "icon-"))
+    bad = (
+        "wishlist", "scale", "bascula", "balanza", "peso", "weight",
+        "variable", "placeholder", "no-image", "icon-", "/icons/", "badge", "svg"
+    )
+    return any(k in u for k in bad) or any(
+        k in a for k in ("peso variable", "balanza", "báscula", "icono")
+    )
 
 
 def limpiar_enlace_promo(url, base_url):
@@ -121,22 +128,28 @@ def limpiar_enlace_promo(url, base_url):
 def extraer_img_lazy(el, base_url=""):
     if not el:
         return ""
-    img = el.find("img")
-    if not img:
-        return ""
-    url = ""
-    for attr in ("data-src", "data-original", "src"):
-        val = str(img.get(attr) or "").strip()
-        if val and not val.startswith("data:image"):
-            url = val
-            break
-    if not url:
-        srcset = str(img.get("srcset") or "").strip()
-        if srcset:
-            url = srcset.split(",")[0].strip().split(" ")[0]
-    if url and url.startswith("/") and base_url:
-        url = f"{base_url.rstrip('/')}{url}"
-    return url
+    # Priorizar foto real de producto sobre badges/iconos
+    imgs = el.select("img.tile-image, .product-image img, .image-container img") + el.find_all("img")
+    vistas = set()
+    for img in imgs:
+        url = ""
+        for attr in ("data-src", "data-original", "src"):
+            val = str(img.get(attr) or "").strip()
+            if val and not val.startswith("data:image"):
+                url = val
+                break
+        if not url:
+            srcset = str(img.get("srcset") or "").strip()
+            if srcset:
+                url = srcset.split(",")[0].strip().split(" ")[0]
+        if not url or url in vistas:
+            continue
+        vistas.add(url)
+        if url.startswith("/") and base_url:
+            url = f"{base_url.rstrip('/')}{url}"
+        if not es_imagen_basura_promo(url, img.get("alt", "")):
+            return url
+    return ""
 
 
 def limpiar_numero_pack(texto):
@@ -679,7 +692,7 @@ def extraer_nombre_tile_ahorramas(tile):
 
 
 def actualizar_ofertas_y_novedades(sheet, page):
-    """Captura novedades reales de Mercadona, campañas/productos de Alcampo y ofertas reales en Ahorramás."""
+    """Captura novedades reales de Mercadona, productos en promo de Alcampo y ofertas reales en Ahorramás."""
     ws_of = obtener_o_crear_pestana(
         sheet,
         "Ofertas_Novedades",
@@ -779,84 +792,65 @@ def actualizar_ofertas_y_novedades(sheet, page):
         except Exception as e:
             print(f"⚠️ Error Playwright Mercadona novedades: {e}")
 
-    # 2) Alcampo: promos + seguimiento de hasta 3 campañas para extraer productos reales
-    campanas_alcampo = []
+    # 2) Alcampo: productos reales con promo en /promotions
     try:
-        page.goto("https://www.compraonline.alcampo.es/promotions", wait_until="domcontentloaded", timeout=25000)
+        page.goto(
+            "https://www.compraonline.alcampo.es/promotions?source=header%20button",
+            wait_until="domcontentloaded",
+            timeout=30000,
+        )
         aceptar_cookies_si_existen(page)
-        page.wait_for_timeout(2500)
+        try:
+            page.wait_for_selector("a[href*='/products/']", timeout=12000)
+        except Exception:
+            page.wait_for_timeout(4000)
         for _ in range(5):
             page.evaluate("window.scrollBy(0, 800)")
-            page.wait_for_timeout(700)
+            page.wait_for_timeout(800)
+
         soup = BeautifulSoup(page.content(), "html.parser")
-        for card in soup.select("article, [data-test*='promo'], [class*='promo'], [class*='offer']"):
-            txt = re.sub(r"\s+", " ", card.get_text(" ", strip=True))
-            if not re.search(r"(%|€|3x2|3×2|2ª|folleto|fin de semana|ahorra|dto)", txt, re.I):
+        urls_vistas = set()
+        for a in soup.select("a[href*='/products/']"):
+            href = a.get("href", "")
+            if not href:
                 continue
-            tipo, f_fin, p_antes, p_act, pct, _ = extraer_vigencia_y_antes_despues(txt)
-            a_el = card.find("a", href=True)
-            url_full = limpiar_enlace_promo(a_el["href"] if a_el else "", "https://www.compraonline.alcampo.es/promotions")
-            es_producto = "/products/" in url_full and (p_act is not None)
-            img = extraer_img_lazy(card, "https://www.compraonline.alcampo.es") if es_producto else ""
+            prod_url = limpiar_enlace_promo(href, "https://www.compraonline.alcampo.es").split("?")[0]
+            if prod_url in urls_vistas:
+                continue
+
+            card = a
+            for _ in range(5):
+                if card.parent and len(card.parent.get_text(strip=True)) < 500:
+                    card = card.parent
+                else:
+                    break
+
+            txt = re.sub(r"\s+", " ", card.get_text(" ", strip=True))
+            p_pack = limpiar_numero_pack(txt)
+            if not p_pack:
+                continue
+
+            titulo = a.get("aria-label") or a.get("title") or a.get_text(strip=True)
+            if not titulo or len(titulo) < 4:
+                h_el = card.select_one("h2, h3, [data-test*='title']")
+                titulo = h_el.get_text(strip=True) if h_el else ""
+            if not titulo:
+                continue
+
+            tipo, f_fin, p_antes, p_act, pct, _ = extraer_vigencia_y_antes_despues(txt, titulo)
+            img = extraer_img_lazy(card, "https://www.compraonline.alcampo.es")
             det_partes = [tipo]
             if pct:
                 det_partes.append(pct)
-            if p_antes and p_act:
-                det_partes.append(f"Antes {p_antes:.2f} € → {p_act:.2f} €")
-            add_item(
-                "Alcampo",
-                tipo if es_producto else "Promo general",
-                txt,
-                " · ".join(det_partes),
-                f_fin,
-                url_full,
-                p_act if es_producto else "",
-                img,
-            )
-            if not es_producto and url_full.rstrip("/") != "https://www.compraonline.alcampo.es/promotions":
-                campanas_alcampo.append((url_full, tipo, pct, f_fin))
+            if p_antes and p_pack and p_antes > p_pack:
+                det_partes.append(f"Antes {p_antes:.2f} € → {p_pack:.2f} €")
+
+            urls_vistas.add(prod_url)
+            add_item("Alcampo", tipo, titulo, " · ".join(det_partes), f_fin, prod_url, p_pack, img)
             if sum(1 for x in filas_nuevas if x[1] == "Alcampo") >= MAX_PROMOS_POR_SUPER:
                 break
     except Exception as e:
         print(f"⚠️ Error leyendo Ofertas Alcampo: {e}")
-
-    for camp_url, camp_tipo, camp_pct, camp_fin in campanas_alcampo[:3]:
-        if sum(1 for x in filas_nuevas if x[1] == "Alcampo") >= MAX_PROMOS_POR_SUPER:
-            break
-        try:
-            page.goto(camp_url, wait_until="domcontentloaded", timeout=25000)
-            aceptar_cookies_si_existen(page)
-            page.wait_for_timeout(2200)
-            page.evaluate("window.scrollBy(0, 700)")
-            page.wait_for_timeout(1000)
-            soup_c = BeautifulSoup(page.content(), "html.parser")
-            count_camp = 0
-            for a in soup_c.select("a[href*='/products/']"):
-                href = a.get("href", "")
-                if not href:
-                    continue
-                prod_url = limpiar_enlace_promo(href, "https://www.compraonline.alcampo.es")
-                card = a
-                for _ in range(4):
-                    if card.parent and len(card.parent.get_text(strip=True)) < 500:
-                        card = card.parent
-                    else:
-                        break
-                txt_card = card.get_text(" ", strip=True)
-                p_pack = limpiar_numero_pack(txt_card)
-                if not p_pack:
-                    continue
-                titulo = a.get("aria-label") or a.get("title") or a.get_text(strip=True)
-                if not titulo or len(titulo) < 4:
-                    continue
-                img = extraer_img_lazy(card, "https://www.compraonline.alcampo.es")
-                det = f"{camp_tipo} {camp_pct}".strip()
-                add_item("Alcampo", camp_tipo, titulo, det, camp_fin, prod_url, p_pack, img)
-                count_camp += 1
-                if count_camp >= 15 or sum(1 for x in filas_nuevas if x[1] == "Alcampo") >= MAX_PROMOS_POR_SUPER:
-                    break
-        except Exception as e:
-            print(f"⚠️ Error leyendo campaña Alcampo ({camp_url}): {e}")
 
     # 3) Ahorramás: solo productos con nombre real, foto válida (incl. lazy) y enlace limpio
     for url_ah in ("https://www.ahorramas.com/ofertas/", "https://www.ahorramas.com/folletos/", "https://www.ahorramas.com/"):
