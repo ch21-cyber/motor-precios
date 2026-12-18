@@ -95,7 +95,7 @@
       </nav>
 
       <div class="flex items-center gap-1.5 shrink-0">
-        <button onclick="loadAllData(true)" title="Sincronizar" class="w-9 h-9 flex items-center justify-center rounded-2xl glass text-zinc-700 active:scale-95 transition">
+        <button onclick="loadAllData()" title="Sincronizar" class="w-9 h-9 flex items-center justify-center rounded-2xl glass text-zinc-700 active:scale-95 transition">
           <svg id="syncIcon" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
           </svg>
@@ -103,7 +103,7 @@
         <button onclick="lanzarScraperGithub()" title="Actualizar precios (GitHub Actions)" class="w-9 h-9 flex items-center justify-center rounded-2xl glass text-zinc-700 text-sm active:scale-95 transition">
           ⚡
         </button>
-        <button onclick="openConfigModal()" title="Configurar URL" class="w-9 h-9 flex items-center justify-center rounded-2xl glass text-zinc-700 active:scale-95 transition">
+        <button onclick="openConfigModal()" title="Configurar y copia de seguridad" class="w-9 h-9 flex items-center justify-center rounded-2xl glass text-zinc-700 active:scale-95 transition">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
             <circle cx="12" cy="12" r="3"/>
@@ -118,25 +118,34 @@
 
     <!-- VISTA 1: MENÚ SEMANAL -->
     <section id="view-menu" class="space-y-4">
-      <div class="glass rounded-3xl p-4 md:p-5 flex items-center justify-between gap-3">
+      <div class="glass rounded-3xl p-4 md:p-5 flex flex-wrap items-center justify-between gap-3">
         <div id="menuSummaryBox" class="min-w-0">
           <span class="text-[11px] font-medium text-zinc-500 block">Presupuesto semanal</span>
           <span id="menuTotalCost" class="text-2xl font-bold tracking-tight text-zinc-900">0,00 €</span>
         </div>
-        <button onclick="openDeckModal()" class="shrink-0 px-4 py-2.5 rounded-2xl bg-zinc-900 text-white text-xs font-semibold active:scale-95 transition">
-          ⚡ Elegir rápido
-        </button>
+        <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
+          <button onclick="autocompletarMenu()" title="Rellenar huecos libres con recetas al azar" class="px-3 py-2.5 rounded-2xl bg-zinc-900/5 hover:bg-zinc-900/10 text-zinc-800 text-xs font-semibold active:scale-95 transition">
+            🎲 Rellenar
+          </button>
+          <button onclick="vaciarMenuSemanal()" title="Vaciar semana" class="px-3 py-2.5 rounded-2xl bg-zinc-900/5 hover:bg-red-50 hover:text-red-600 text-zinc-600 text-xs font-semibold active:scale-95 transition">
+            Vaciar
+          </button>
+          <button onclick="openDeckModal()" class="px-4 py-2.5 rounded-2xl bg-zinc-900 text-white text-xs font-semibold active:scale-95 transition">
+            ⚡ Elegir rápido
+          </button>
+        </div>
       </div>
       <div id="menuPillsContainer" class="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar"></div>
       <div id="menuDaysContainer" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
     </section>
 
     <!-- VISTA 2: RECETAS -->
-    <section id="view-recetas" class="hidden space-y-4">
+    <section id="view-recetas" class="hidden space-y-3.5">
       <div class="flex gap-2">
         <input id="searchReceta" type="text" oninput="renderRecetas()" placeholder="Buscar receta..." class="flex-1 min-w-0 glass rounded-2xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
         <button onclick="openNewRecetaModal()" class="shrink-0 px-4 py-2.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold active:scale-95 transition">+ Nueva</button>
       </div>
+      <div id="recetasFilterChips" class="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar"></div>
       <div id="recetasList" class="grid grid-cols-1 md:grid-cols-2 gap-2.5"></div>
     </section>
 
@@ -148,12 +157,14 @@
           <div class="glass rounded-3xl p-4 space-y-3">
             <div class="flex items-center justify-between gap-2">
               <span class="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">Comparativa cesta</span>
-              <div class="flex items-center gap-3">
+              <div class="flex items-center gap-2.5">
                 <button onclick="copiarListaCompra()" class="text-xs font-medium text-zinc-700 hover:text-zinc-900">Copiar</button>
-                <button onclick="clearCheckedItems()" class="text-xs text-zinc-500 hover:text-zinc-900 underline">Limpiar tachados</button>
+                <button onclick="clearCheckedItems()" class="text-xs text-zinc-500 hover:text-zinc-900 underline">Tachados</button>
+                <button onclick="vaciarCesta()" class="text-xs text-red-500 hover:text-red-700 font-medium">Vaciar</button>
               </div>
             </div>
             <div id="superTotalsGrid" class="grid grid-cols-3 gap-2 text-center"></div>
+            <p id="superFocusHint" class="text-[10px] text-zinc-400 text-center -mt-1"></p>
 
             <!-- Progreso -->
             <div id="compraProgressBox" class="pt-1 space-y-1.5 hidden">
@@ -174,7 +185,7 @@
 
             <!-- Badge ahorro -->
             <div id="compraAhorroBox" class="hidden rounded-2xl bg-emerald-50/90 border border-emerald-200/80 px-3 py-2 flex items-center justify-between gap-2">
-              <span class="text-[11px] text-emerald-800 font-medium">Ahorro por envase</span>
+              <span class="text-[11px] text-emerald-800 font-medium">Ahorro repartiendo</span>
               <span id="compraAhorroValor" class="text-xs font-bold text-emerald-700">-0,00 €</span>
             </div>
           </div>
@@ -188,10 +199,15 @@
             </div>
             <span class="px-3 py-1.5 rounded-xl bg-zinc-900 text-white text-[11px] font-semibold shrink-0">+ Añadir</span>
           </button>
+
+          <input id="searchCompra" type="text" oninput="renderCompra()" placeholder="Filtrar mi lista de compra..." class="w-full glass rounded-2xl px-4 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
         </div>
 
         <!-- Columna derecha: Lista -->
-        <div id="shoppingListContainer" class="lg:col-span-7 space-y-2.5"></div>
+        <div class="lg:col-span-7 space-y-3">
+          <div id="shoppingListContainer" class="space-y-2.5"></div>
+          <div id="quitadosContainer"></div>
+        </div>
       </div>
     </section>
 
@@ -262,7 +278,9 @@
   <script>
     const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
     const TURNOS = ["Comida", "Cena"];
+    const SUPERS = ["Mercadona", "Alcampo", "Ahorramás"];
     const FILTROS_PRECIOS = ["Todos", "Mercadona", "Alcampo", "Ahorramás", "En cesta", "Sin datos"];
+    const FILTROS_RECETAS = ["Todas", "Comida", "Cena", "Desayuno", "≤ 20 min"];
 
     let state = {
       apiUrl: localStorage.getItem("pickle_api_url") || "",
@@ -274,8 +292,12 @@
       checkedIds: JSON.parse(localStorage.getItem("pickle_checked") || "{}"),
       extrasCompra: JSON.parse(localStorage.getItem("pickle_extras_compra") || "{}"),
       libresCompra: JSON.parse(localStorage.getItem("pickle_libres_compra") || "[]"),
+      ocultosMenu: JSON.parse(localStorage.getItem("pickle_ocultos_menu") || "{}"),
       compraMode: localStorage.getItem("pickle_compra_mode") || "todo",
-      precioFilter: "Todos"
+      focusSuper: localStorage.getItem("pickle_focus_super") || "",
+      precioFilter: "Todos",
+      recetaFilter: "Todas",
+      showQuitados: false
     };
 
     let toastTimer = null;
@@ -292,6 +314,47 @@
       }, 2100);
     }
 
+    function saveExtras() {
+      localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra));
+    }
+
+    function normalizeExtrasCompra() {
+      let changed = false;
+      Object.entries(state.extrasCompra).forEach(([ingId, val]) => {
+        if (typeof val === "number") {
+          const p = getPrecioObj(ingId);
+          const best = getSuperPackInfo(p);
+          const sup = best ? best.sup : "auto";
+          state.extrasCompra[ingId] = val > 0 ? { [sup]: val } : {};
+          if (val <= 0) delete state.extrasCompra[ingId];
+          changed = true;
+        } else if (!val || typeof val !== "object") {
+          delete state.extrasCompra[ingId];
+          changed = true;
+        }
+      });
+      if (changed) saveExtras();
+    }
+
+    function getExtraQtyTotal(ingId) {
+      const entry = state.extrasCompra[ingId];
+      if (!entry) return 0;
+      if (typeof entry === "number") return entry;
+      return Object.values(entry).reduce((a, b) => a + (Number(b) || 0), 0);
+    }
+
+    function getExtraQtyBySuper(ingId, sup) {
+      const entry = state.extrasCompra[ingId];
+      if (!entry || typeof entry !== "object") return 0;
+      return Number(entry[sup]) || 0;
+    }
+
+    function getExtraSupersLabel(ingId) {
+      const entry = state.extrasCompra[ingId];
+      if (!entry || typeof entry !== "object") return [];
+      return Object.entries(entry).filter(([, q]) => q > 0);
+    }
+
     window.addEventListener("DOMContentLoaded", () => {
       applyCompraModeButtons();
       if (!state.apiUrl) openConfigModal();
@@ -302,20 +365,96 @@
       openModal(`
         <div class="space-y-4">
           <div class="flex justify-between items-center">
-            <h2 class="text-base font-bold">Conectar Google Sheets</h2>
+            <h2 class="text-base font-bold">Configuración</h2>
             ${state.apiUrl ? `<button onclick="closeModal()" class="text-zinc-400 text-sm">Cerrar</button>` : ""}
           </div>
-          <p class="text-xs text-zinc-500 leading-relaxed">
-            Pega aquí la URL de tu aplicación web de <b>Google Apps Script</b> (termina en <code>/exec</code>). Se guarda solo en este dispositivo.
-          </p>
-          <input id="inputApiUrl" type="url" value="${escHtml(state.apiUrl)}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-zinc-900">
-          <div class="pt-2 border-t border-zinc-200 space-y-2">
+          <div class="space-y-2">
+            <label class="text-xs font-semibold text-zinc-700 block">URL de Google Apps Script</label>
+            <input id="inputApiUrl" type="url" value="${escHtml(state.apiUrl)}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-zinc-900">
+          </div>
+          <div class="space-y-2">
             <label class="text-xs font-semibold text-zinc-700 block">Token GitHub (para lanzar ⚡)</label>
             <input id="inputGhToken" type="password" value="${escHtml(localStorage.getItem('pickle_gh_token') || '')}" placeholder="github_pat_..." class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2 text-xs focus:outline-none focus:border-zinc-900">
           </div>
           <button onclick="saveApiUrl()" class="w-full py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold active:scale-95 transition">Guardar y conectar</button>
+
+          <div class="pt-3 border-t border-zinc-200 space-y-2">
+            <span class="text-xs font-semibold text-zinc-700 block">Copia de seguridad local (cesta y ajustes)</span>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" onclick="exportBackup()" class="py-2.5 rounded-2xl bg-zinc-100 hover:bg-zinc-200/70 text-zinc-800 text-xs font-semibold transition">Exportar JSON</button>
+              <label class="py-2.5 rounded-2xl bg-zinc-100 hover:bg-zinc-200/70 text-zinc-800 text-xs font-semibold text-center cursor-pointer transition">
+                Importar JSON
+                <input type="file" accept=".json,application/json" onchange="importBackup(event)" class="hidden">
+              </label>
+            </div>
+          </div>
         </div>
       `);
+    }
+
+    function exportBackup() {
+      const data = {
+        apiUrl: state.apiUrl,
+        checkedIds: state.checkedIds,
+        extrasCompra: state.extrasCompra,
+        libresCompra: state.libresCompra,
+        ocultosMenu: state.ocultosMenu,
+        compraMode: state.compraMode,
+        focusSuper: state.focusSuper
+      };
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `despensa_backup_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      showToast("Copia descargada");
+    }
+
+    function importBackup(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const d = JSON.parse(reader.result);
+          if (d.apiUrl) {
+            state.apiUrl = d.apiUrl;
+            localStorage.setItem("pickle_api_url", d.apiUrl);
+          }
+          if (d.checkedIds) {
+            state.checkedIds = d.checkedIds;
+            localStorage.setItem("pickle_checked", JSON.stringify(d.checkedIds));
+          }
+          if (d.extrasCompra) {
+            state.extrasCompra = d.extrasCompra;
+            saveExtras();
+          }
+          if (Array.isArray(d.libresCompra)) {
+            state.libresCompra = d.libresCompra;
+            localStorage.setItem("pickle_libres_compra", JSON.stringify(d.libresCompra));
+          }
+          if (d.ocultosMenu) {
+            state.ocultosMenu = d.ocultosMenu;
+            localStorage.setItem("pickle_ocultos_menu", JSON.stringify(d.ocultosMenu));
+          }
+          if (d.compraMode) {
+            state.compraMode = d.compraMode;
+            localStorage.setItem("pickle_compra_mode", d.compraMode);
+          }
+          if (typeof d.focusSuper === "string") {
+            state.focusSuper = d.focusSuper;
+            localStorage.setItem("pickle_focus_super", d.focusSuper);
+          }
+          applyCompraModeButtons();
+          closeModal();
+          renderAll();
+          showToast("Copia restaurada");
+        } catch {
+          alert("El archivo JSON no es válido.");
+        }
+      };
+      reader.readAsText(file);
     }
 
     function saveApiUrl() {
@@ -349,6 +488,7 @@
             ingredientes: safeJsonParse(r.ingredientes_json, [])
           }));
           state.menu = json.data.menu || [];
+          normalizeExtrasCompra();
           const hora = new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
           syncEl.textContent = `Actualizado · ${hora}`;
           renderAll();
@@ -463,6 +603,14 @@
 
     function getPrecioObj(ingId) {
       return state.precios.find(p => String(p.id) === String(ingId)) || null;
+    }
+
+    function getPriceInSuper(p, sup) {
+      if (!p) return 0;
+      if (sup === "Mercadona") return toNum(p.precio_mercadona);
+      if (sup === "Alcampo") return toNum(p.precio_alcampo);
+      if (sup === "Ahorramás") return toNum(p.precio_ahorramas);
+      return 0;
     }
 
     function getSuperPackInfo(p) {
@@ -639,6 +787,37 @@
       }
     }
 
+    async function autocompletarMenu() {
+      if (!state.recetas.length) return showToast("Crea primero alguna receta");
+      let añadidos = 0;
+      DIAS.forEach(d => TURNOS.forEach(t => {
+        if (!state.menu.find(m => m.dia === d && m.turno === t)) {
+          const pool = state.recetas.filter(r => String(r.categoria || "").toLowerCase() === t.toLowerCase());
+          const source = pool.length ? pool : state.recetas;
+          const pick = source[Math.floor(Math.random() * source.length)];
+          state.menu.push({ dia: d, turno: t, receta_id: pick.id, raciones: Number(pick.raciones) || 2 });
+          añadidos++;
+        }
+      }));
+      if (!añadidos) return showToast("La semana ya está completa");
+      renderAll();
+      await apiPost({ action: "save_menu", items: state.menu });
+      document.getElementById("syncStatus").textContent = "Menú guardado";
+      showToast(`Rellenados ${añadidos} turnos`);
+    }
+
+    async function vaciarMenuSemanal() {
+      if (!state.menu.length) return;
+      if (!confirm("¿Vaciar todos los platos del menú semanal?")) return;
+      state.menu = [];
+      state.ocultosMenu = {};
+      localStorage.setItem("pickle_ocultos_menu", "{}");
+      renderAll();
+      await apiPost({ action: "save_menu", items: [] });
+      document.getElementById("syncStatus").textContent = "Menú vaciado";
+      showToast("Menú semanal vaciado");
+    }
+
     function openSelectRecetaForSlot(dia, turno) {
       const list = state.recetas.map(r => `
         <button onclick="assignMenuSlot('${dia}', '${turno}', '${escAttr(r.id)}', ${r.raciones || 2})" class="w-full text-left p-3.5 rounded-2xl border border-zinc-200 hover:border-zinc-900 bg-[#fcf8f5]/60 flex justify-between items-center transition">
@@ -720,9 +899,34 @@
     }
 
     // --- VISTA 2: RECETAS ---
+    function setRecetaFilter(f) {
+      state.recetaFilter = f;
+      renderRecetas();
+    }
+
     function renderRecetas() {
+      const chipsEl = document.getElementById("recetasFilterChips");
+      if (chipsEl) {
+        chipsEl.innerHTML = FILTROS_RECETAS.map(f => {
+          const active = state.recetaFilter === f;
+          return `
+            <button type="button" onclick="setRecetaFilter('${f}')" class="shrink-0 px-3 py-1.5 rounded-full text-xs font-medium border transition ${
+              active
+                ? "bg-zinc-900 text-white border-zinc-900"
+                : "bg-white/80 text-zinc-600 border-zinc-200/80 hover:border-zinc-400"
+            }">${f}</button>
+          `;
+        }).join("");
+      }
+
       const q = (document.getElementById("searchReceta").value || "").toLowerCase();
-      const filtered = state.recetas.filter(r => r.nombre.toLowerCase().includes(q));
+      const filtered = state.recetas.filter(r => {
+        if (!r.nombre.toLowerCase().includes(q)) return false;
+        if (state.recetaFilter === "Todas") return true;
+        if (state.recetaFilter === "≤ 20 min") return (Number(r.tiempo_min) || 20) <= 20;
+        return String(r.categoria || "Comida") === state.recetaFilter;
+      });
+
       document.getElementById("recetasList").innerHTML = filtered.map(r => `
         <div onclick="openRecetaDetail('${escAttr(r.id)}')" class="glass rounded-3xl p-4 flex justify-between items-center cursor-pointer active:scale-[0.99] hover:border-zinc-300 transition">
           <div class="min-w-0 pr-3">
@@ -734,7 +938,7 @@
             <span class="text-[10px] text-zinc-400">coste est.</span>
           </div>
         </div>
-      `).join("") || `<p class="text-xs text-zinc-500 text-center py-6 md:col-span-2">No hay recetas.</p>`;
+      `).join("") || `<p class="text-xs text-zinc-500 text-center py-6 md:col-span-2">No hay recetas para este filtro.</p>`;
     }
 
     function openRecetaDetail(id, customRaciones = null) {
@@ -783,33 +987,41 @@
             <h4 class="text-xs font-bold uppercase text-zinc-400 mb-2">Preparación</h4>
             <div class="space-y-2">${pasosHtml || '<p class="text-xs text-zinc-400">Sin pasos.</p>'}</div>
           </div>
-          <div class="pt-2 flex justify-between items-center">
+          <div class="pt-2 flex justify-between items-center gap-2">
             <button onclick="deleteReceta('${escAttr(r.id)}')" class="text-xs text-red-500 font-medium">Eliminar</button>
-            <button onclick="closeModal()" class="px-5 py-2.5 rounded-2xl bg-zinc-900 text-white text-xs font-semibold">Listo</button>
+            <div class="flex gap-2">
+              <button onclick="openNewRecetaModal('${escAttr(r.id)}')" class="px-4 py-2.5 rounded-2xl bg-zinc-100 text-zinc-900 text-xs font-semibold">Editar</button>
+              <button onclick="closeModal()" class="px-5 py-2.5 rounded-2xl bg-zinc-900 text-white text-xs font-semibold">Listo</button>
+            </div>
           </div>
         </div>
       `);
     }
 
     let tempRecetaIngs = [];
-    function openNewRecetaModal() {
-      tempRecetaIngs = [];
+    let editingRecetaId = null;
+
+    function openNewRecetaModal(editId = null) {
+      const existing = editId ? state.recetas.find(x => String(x.id) === String(editId)) : null;
+      editingRecetaId = existing ? existing.id : null;
+      tempRecetaIngs = existing ? (existing.ingredientes || []).map(i => ({ ...i })) : [];
+
       const options = state.ingredientes.map(i => `<option value="${escAttr(i.id)}">${escHtml(i.nombre)}</option>`).join("");
       openModal(`
         <div class="space-y-3">
           <div class="flex justify-between items-center">
-            <h2 class="text-base font-bold">Nueva Receta</h2>
+            <h2 class="text-base font-bold">${existing ? "Editar Receta" : "Nueva Receta"}</h2>
             <button onclick="closeModal()" class="text-zinc-400 text-sm">Cerrar</button>
           </div>
-          <input id="recNombre" type="text" placeholder="Nombre del plato..." class="w-full border border-zinc-200 rounded-2xl px-3.5 py-2.5 text-sm">
+          <input id="recNombre" type="text" value="${existing ? escHtml(existing.nombre) : ""}" placeholder="Nombre del plato..." class="w-full border border-zinc-200 rounded-2xl px-3.5 py-2.5 text-sm">
           <div class="grid grid-cols-3 gap-2">
             <select id="recCat" class="border border-zinc-200 rounded-2xl px-2.5 py-2 text-xs bg-white">
-              <option value="Comida">Comida</option>
-              <option value="Cena">Cena</option>
-              <option value="Desayuno">Desayuno</option>
+              <option value="Comida" ${existing?.categoria === "Comida" ? "selected" : ""}>Comida</option>
+              <option value="Cena" ${existing?.categoria === "Cena" ? "selected" : ""}>Cena</option>
+              <option value="Desayuno" ${existing?.categoria === "Desayuno" ? "selected" : ""}>Desayuno</option>
             </select>
-            <input id="recRac" type="number" value="2" min="1" class="border border-zinc-200 rounded-2xl px-2.5 py-2 text-xs" placeholder="Rac.">
-            <input id="recMin" type="number" value="20" min="1" class="border border-zinc-200 rounded-2xl px-2.5 py-2 text-xs" placeholder="Min.">
+            <input id="recRac" type="number" value="${existing ? (existing.raciones || 2) : 2}" min="1" class="border border-zinc-200 rounded-2xl px-2.5 py-2 text-xs" placeholder="Rac.">
+            <input id="recMin" type="number" value="${existing ? (existing.tiempo_min || 20) : 20}" min="1" class="border border-zinc-200 rounded-2xl px-2.5 py-2 text-xs" placeholder="Min.">
           </div>
           <div class="border border-zinc-200 rounded-2xl p-3 space-y-2 bg-[#fcf8f5]">
             <span class="text-[11px] font-semibold text-zinc-500 block">Ingredientes:</span>
@@ -820,10 +1032,22 @@
             </div>
             <div id="tempIngList" class="space-y-1"></div>
           </div>
-          <textarea id="recPasos" rows="3" placeholder="Pasos de preparación..." class="w-full border border-zinc-200 rounded-2xl p-3 text-xs"></textarea>
-          <button onclick="saveNewReceta()" class="w-full py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Guardar Receta</button>
+          <textarea id="recPasos" rows="3" placeholder="Pasos de preparación..." class="w-full border border-zinc-200 rounded-2xl p-3 text-xs">${existing ? escHtml(existing.pasos || "") : ""}</textarea>
+          <button onclick="saveNewReceta()" class="w-full py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">${existing ? "Guardar cambios" : "Guardar Receta"}</button>
         </div>
       `);
+      renderTempIngList();
+    }
+
+    function renderTempIngList() {
+      const el = document.getElementById("tempIngList");
+      if (!el) return;
+      el.innerHTML = tempRecetaIngs.map((x, idx) => `
+        <div class="flex justify-between items-center text-xs bg-white px-3 py-2 rounded-xl border border-zinc-200">
+          <span>${escHtml(x.nombre)} (x${x.cantidad})</span>
+          <button onclick="tempRecetaIngs.splice(${idx},1); renderTempIngList()" class="text-red-500">✕</button>
+        </div>
+      `).join("");
     }
 
     function addTempIng() {
@@ -832,19 +1056,13 @@
       const nombre = sel.options[sel.selectedIndex]?.text || "";
       if (!sel.value) return;
       tempRecetaIngs.push({ ing_id: sel.value, nombre, cantidad: cant, unidad: "envase" });
-      document.getElementById("tempIngList").innerHTML = tempRecetaIngs.map((x, idx) => `
-        <div class="flex justify-between items-center text-xs bg-white px-3 py-2 rounded-xl border border-zinc-200">
-          <span>${escHtml(x.nombre)} (x${x.cantidad})</span>
-          <button onclick="tempRecetaIngs.splice(${idx},1); this.parentElement.remove()" class="text-red-500">✕</button>
-        </div>
-      `).join("");
+      renderTempIngList();
     }
 
     async function saveNewReceta() {
       const nombre = document.getElementById("recNombre").value.trim();
       if (!nombre) return alert("Escribe un nombre");
-      closeModal();
-      await apiPost({
+      const payload = {
         action: "save_receta",
         nombre,
         categoria: document.getElementById("recCat").value,
@@ -852,9 +1070,12 @@
         tiempo: Number(document.getElementById("recMin").value) || 20,
         ingredientes: tempRecetaIngs,
         pasos: document.getElementById("recPasos").value
-      });
+      };
+      if (editingRecetaId) payload.id = editingRecetaId;
+      closeModal();
+      await apiPost(payload);
       await loadAllData();
-      showToast("Receta guardada");
+      showToast(editingRecetaId ? "Receta actualizada" : "Receta guardada");
     }
 
     async function deleteReceta(id) {
@@ -872,6 +1093,15 @@
       renderCompra();
     }
 
+    function toggleFocusSuper(sup) {
+      if (state.compraMode !== "todo") {
+        setCompraMode("todo");
+      }
+      state.focusSuper = state.focusSuper === sup ? "" : sup;
+      localStorage.setItem("pickle_focus_super", state.focusSuper);
+      renderCompra();
+    }
+
     function applyCompraModeButtons() {
       const btnTodo = document.getElementById("modeBtnTodo");
       const btnOpt = document.getElementById("modeBtnOptimo");
@@ -885,47 +1115,139 @@
       }
     }
 
-    function buildCompraData() {
-      const agrupados = {};
+    function addExtraWithSuper(ingId, sup, delta) {
+      if (!state.extrasCompra[ingId] || typeof state.extrasCompra[ingId] !== "object") {
+        state.extrasCompra[ingId] = {};
+      }
+      const next = (Number(state.extrasCompra[ingId][sup]) || 0) + delta;
+      if (next <= 0) {
+        delete state.extrasCompra[ingId][sup];
+        if (!Object.keys(state.extrasCompra[ingId]).length) {
+          delete state.extrasCompra[ingId];
+        }
+      } else {
+        state.extrasCompra[ingId][sup] = next;
+      }
+      saveExtras();
+      renderCompra();
+      renderPrecios();
+      renderAddCompraList();
+      if (delta > 0) showToast(`Añadido (${sup})`);
+    }
 
+    function removeMenuIngFromCompra(event, ingId) {
+      event.stopPropagation();
+      state.ocultosMenu[ingId] = true;
+      localStorage.setItem("pickle_ocultos_menu", JSON.stringify(state.ocultosMenu));
+      renderCompra();
+      showToast("Movido a «Ya lo tengo»");
+    }
+
+    function restoreMenuIng(ingId) {
+      delete state.ocultosMenu[ingId];
+      localStorage.setItem("pickle_ocultos_menu", JSON.stringify(state.ocultosMenu));
+      renderCompra();
+      showToast("Devuelto a la lista");
+    }
+
+    function removeExtraFromCompra(event, key) {
+      event.stopPropagation();
+      const [ingId, sup] = key.split("__");
+      if (state.extrasCompra[ingId] && typeof state.extrasCompra[ingId] === "object") {
+        delete state.extrasCompra[ingId][sup];
+        if (!Object.keys(state.extrasCompra[ingId]).length) delete state.extrasCompra[ingId];
+      }
+      delete state.checkedIds[key];
+      localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds));
+      saveExtras();
+      renderCompra();
+      renderPrecios();
+      showToast("Quitado de la cesta");
+    }
+
+    function changeExtraSuperQty(event, ingId, sup, delta) {
+      event.stopPropagation();
+      addExtraWithSuper(ingId, sup, delta);
+    }
+
+    function buildCompraData() {
+      normalizeExtrasCompra();
+      const menuMap = {};
+
+      // 1) Ingredientes del Menú Semanal
       state.menu.forEach(slot => {
         const receta = state.recetas.find(r => String(r.id) === String(slot.receta_id));
         if (!receta) return;
         const factor = (Number(slot.raciones) || 2) / (Number(receta.raciones) || 2);
         (receta.ingredientes || []).forEach(ing => {
-          if (!agrupados[ing.ing_id]) {
-            agrupados[ing.ing_id] = { ing_id: ing.ing_id, nombre: ing.nombre, cantidad: 0, extra: 0 };
+          if (!menuMap[ing.ing_id]) {
+            menuMap[ing.ing_id] = { ing_id: ing.ing_id, nombre: ing.nombre, cantidad: 0 };
           }
-          agrupados[ing.ing_id].cantidad += (Number(ing.cantidad) || 0) * factor;
+          menuMap[ing.ing_id].cantidad += (Number(ing.cantidad) || 0) * factor;
         });
       });
 
-      Object.entries(state.extrasCompra).forEach(([ingId, qty]) => {
-        if (!qty || qty <= 0) return;
-        const ingObj = state.ingredientes.find(i => String(i.id) === String(ingId));
-        if (!ingObj) return;
-        if (!agrupados[ingId]) {
-          agrupados[ingId] = { ing_id: ingId, nombre: ingObj.nombre, cantidad: 0, extra: 0 };
-        }
-        agrupados[ingId].extra += qty;
-      });
+      const items = [];
+      const quitados = [];
 
-      const items = Object.values(agrupados).map(item => {
-        const p = getPrecioObj(item.ing_id);
-        const envases = Math.ceil(item.cantidad) + item.extra;
+      Object.values(menuMap).forEach(m => {
+        const p = getPrecioObj(m.ing_id);
+        const envases = Math.ceil(m.cantidad);
+        if (envases <= 0) return;
+
+        if (state.ocultosMenu[m.ing_id]) {
+          quitados.push({ ing_id: m.ing_id, nombre: m.nombre, envases });
+          return;
+        }
+
         const packBest = getSuperPackInfo(p);
-        return {
-          ...item,
+        items.push({
+          key: `menu__${m.ing_id}`,
+          ing_id: m.ing_id,
+          nombre: m.nombre,
+          origen: "menu",
           p,
           envases,
-          bestPackSuper: packBest ? packBest.sup : null,
-          bestPackPrice: packBest ? packBest.val : 0,
+          pinnedSuper: null,
+          assignedSuper: packBest ? packBest.sup : null,
+          assignedPrice: packBest ? packBest.val : 0,
           bestKgLSuper: p && p.mas_barato_kg_l && p.mas_barato_kg_l !== "Sin datos" ? p.mas_barato_kg_l : null
-        };
+        });
       });
 
-      const libres = state.libresCompra.map(l => ({ ...l, esLibre: true }));
-      return { items, libres };
+      // 2) Extras añadidos manualmente (con su supermercado elegido)
+      Object.entries(state.extrasCompra).forEach(([ingId, supObj]) => {
+        if (!supObj || typeof supObj !== "object") return;
+        const ingObj = state.ingredientes.find(i => String(i.id) === String(ingId));
+        if (!ingObj) return;
+        const p = getPrecioObj(ingId);
+        const packBest = getSuperPackInfo(p);
+
+        Object.entries(supObj).forEach(([sup, qty]) => {
+          const n = Number(qty) || 0;
+          if (n <= 0) return;
+          const isPinned = SUPERS.includes(sup);
+          const superFinal = isPinned ? sup : (packBest ? packBest.sup : null);
+          const priceFinal = isPinned ? getPriceInSuper(p, sup) : (packBest ? packBest.val : 0);
+
+          items.push({
+            key: `${ingId}__${sup}`,
+            ing_id: ingId,
+            nombre: ingObj.nombre,
+            origen: "extra",
+            extraSuperKey: sup,
+            p,
+            envases: n,
+            pinnedSuper: isPinned ? sup : null,
+            assignedSuper: superFinal,
+            assignedPrice: priceFinal || (packBest ? packBest.val : 0),
+            bestKgLSuper: p && p.mas_barato_kg_l && p.mas_barato_kg_l !== "Sin datos" ? p.mas_barato_kg_l : null
+          });
+        });
+      });
+
+      const libres = state.libresCompra.map(l => ({ ...l, key: l.id, esLibre: true }));
+      return { items, libres, quitados };
     }
 
     async function copiarListaCompra() {
@@ -935,15 +1257,19 @@
       let texto = "🛒 *Lista de la compra*\n";
       if (state.compraMode === "optimo") {
         const grupos = { Mercadona: [], Alcampo: [], "Ahorramás": [], "Sin precio": [] };
-        items.forEach(it => grupos[it.bestPackSuper || "Sin precio"].push(it));
+        items.forEach(it => grupos[it.assignedSuper || "Sin precio"].push(it));
         Object.entries(grupos).forEach(([sup, arr]) => {
           if (!arr.length) return;
-          const sub = arr.reduce((acc, x) => acc + x.bestPackPrice * x.envases, 0);
+          const sub = arr.reduce((acc, x) => acc + x.assignedPrice * x.envases, 0);
           texto += `\n*${sup}*${sub > 0 ? ` (${formatEur(sub)})` : ""}\n`;
           arr.forEach(x => { texto += `- ${x.nombre} x${x.envases}\n`; });
         });
       } else {
-        items.forEach(x => { texto += `- ${x.nombre} x${x.envases}\n`; });
+        if (state.focusSuper) texto += `_(En ${state.focusSuper})_\n`;
+        items.forEach(x => {
+          const etiq = x.pinnedSuper ? ` [${x.pinnedSuper}]` : "";
+          texto += `- ${x.nombre} x${x.envases}${etiq}\n`;
+        });
       }
       if (libres.length) {
         texto += `\n*Otros*\n`;
@@ -964,7 +1290,7 @@
           <div class="flex items-center justify-between">
             <div>
               <h2 class="text-base font-bold text-zinc-900">Añadir a la compra</h2>
-              <p class="text-[11px] text-zinc-500">Toca + para sumar o escribe un artículo libre</p>
+              <p class="text-[11px] text-zinc-500">Elige el más barato o un artículo libre</p>
             </div>
             <button onclick="closeModal()" class="text-zinc-900 font-semibold text-xs px-3 py-1.5 rounded-xl bg-zinc-100">Listo</button>
           </div>
@@ -998,8 +1324,10 @@
       const listHtml = filtrados.map(ing => {
         const p = getPrecioObj(ing.id);
         const packInfo = getSuperPackInfo(p);
-        const img = getBestImage(p, ing.id, packInfo ? packInfo.sup : null);
-        const qty = state.extrasCompra[ing.id] || 0;
+        const targetSup = state.focusSuper || (packInfo ? packInfo.sup : "auto");
+        const targetPrice = state.focusSuper ? (getPriceInSuper(p, state.focusSuper) || (packInfo ? packInfo.val : 0)) : (packInfo ? packInfo.val : 0);
+        const img = getBestImage(p, ing.id, SUPERS.includes(targetSup) ? targetSup : null);
+        const qty = getExtraQtyTotal(ing.id);
 
         return `
           <div class="flex items-center justify-between gap-3 p-2.5 rounded-2xl border border-zinc-200/80 bg-white">
@@ -1010,17 +1338,17 @@
               <div class="min-w-0">
                 <p class="text-xs font-semibold text-zinc-900 truncate">${escHtml(ing.nombre)}</p>
                 <p class="text-[11px] text-zinc-500">
-                  ${packInfo ? `<b>${formatEur(packInfo.val)}</b> · ${packInfo.sup}` : 'Sin precio aún'}
+                  ${targetPrice > 0 ? `<b>${formatEur(targetPrice)}</b> · ${SUPERS.includes(targetSup) ? targetSup : "Sin datos"}` : 'Sin precio aún'}
                 </p>
               </div>
             </div>
 
             <div class="flex items-center gap-1.5 shrink-0">
               ${qty > 0 ? `
-                <button type="button" onclick="quickExtra('${escAttr(ing.id)}', -1)" class="w-7 h-7 rounded-xl bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700 active:scale-95 transition">-</button>
+                <button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(getExtraSupersLabel(ing.id)[0]?.[0] || targetSup)}', -1)" class="w-7 h-7 rounded-xl bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700 active:scale-95 transition">-</button>
                 <span class="text-xs font-bold w-4 text-center">${qty}</span>
               ` : ''}
-              <button type="button" onclick="quickExtra('${escAttr(ing.id)}', 1)" class="w-7 h-7 rounded-xl bg-zinc-900 text-white text-xs font-bold active:scale-95 transition">+</button>
+              <button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(targetSup)}', 1)" class="w-7 h-7 rounded-xl bg-zinc-900 text-white text-xs font-bold active:scale-95 transition">+</button>
             </div>
           </div>
         `;
@@ -1059,25 +1387,14 @@
       renderCompra();
     }
 
-    function quickExtra(ingId, delta) {
-      const next = (state.extrasCompra[ingId] || 0) + delta;
-      if (next <= 0) delete state.extrasCompra[ingId];
-      else state.extrasCompra[ingId] = next;
-      localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra));
-      renderCompra();
-      renderPrecios();
-      renderAddCompraList();
-      if (delta > 0) showToast("Añadido a la cesta");
-    }
-
-    function changeExtraQty(event, ingId, delta) {
+    function removeLibre(event, id) {
       event.stopPropagation();
-      const next = (state.extrasCompra[ingId] || 0) + delta;
-      if (next <= 0) delete state.extrasCompra[ingId];
-      else state.extrasCompra[ingId] = next;
-      localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra));
+      delete state.checkedIds[id];
+      localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds));
+      state.libresCompra = state.libresCompra.filter(x => x.id !== id);
+      localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
       renderCompra();
-      renderPrecios();
+      showToast("Artículo quitado");
     }
 
     function renderCompraItemCard(item) {
@@ -1097,45 +1414,63 @@
               <button onclick="changeLibreQty(event, '${escAttr(item.id)}', -1)" class="w-6 h-6 rounded-lg bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700">-</button>
               <span class="text-[11px] font-semibold w-4 text-center">${item.qty}</span>
               <button onclick="changeLibreQty(event, '${escAttr(item.id)}', 1)" class="w-6 h-6 rounded-lg bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700">+</button>
+              <button onclick="removeLibre(event, '${escAttr(item.id)}')" title="Quitar" class="w-6 h-6 rounded-lg text-zinc-400 hover:bg-red-50 hover:text-red-500 text-xs ml-0.5">✕</button>
             </div>
           </div>
         `;
       }
 
-      const img = getBestImage(item.p, item.ing_id, item.bestPackSuper);
-      const checked = !!state.checkedIds[item.ing_id];
-      const notaSub = item.bestPackSuper
-        ? `Envase en <b>${item.bestPackSuper}</b>${item.bestKgLSuper && item.bestKgLSuper !== item.bestPackSuper ? ` · €/kg en ${item.bestKgLSuper}` : ''}`
+      const showInTodo = state.compraMode === "todo" && state.focusSuper;
+      const superToDisplay = showInTodo ? state.focusSuper : item.assignedSuper;
+      const priceToDisplay = showInTodo ? (getPriceInSuper(item.p, state.focusSuper) || 0) : item.assignedPrice;
+      const img = getBestImage(item.p, item.ing_id, superToDisplay);
+      const checked = !!state.checkedIds[item.key];
+
+      const badgeElegido = item.pinnedSuper
+        ? `<span class="px-1.5 py-0.5 rounded-md bg-zinc-900 text-white text-[9px] font-semibold">Elegido</span>`
+        : (item.origen === "menu" ? `<span class="px-1.5 py-0.5 rounded-md bg-zinc-100 text-zinc-600 text-[9px] font-medium">Menú</span>` : "");
+
+      const notaSub = superToDisplay
+        ? `${superToDisplay}${item.bestKgLSuper && item.bestKgLSuper !== superToDisplay ? ` · €/kg en ${item.bestKgLSuper}` : ''}`
         : 'Sin datos';
 
-      const controlesExtra = item.extra > 0 ? `
-        <div class="flex items-center gap-1 mr-1" onclick="event.stopPropagation()">
-          <button onclick="changeExtraQty(event, '${escAttr(item.ing_id)}', -1)" class="w-6 h-6 rounded-lg bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700">-</button>
-          <span class="text-[11px] font-semibold w-4 text-center">${item.extra}</span>
-          <button onclick="changeExtraQty(event, '${escAttr(item.ing_id)}', 1)" class="w-6 h-6 rounded-lg bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700">+</button>
-        </div>
-      ` : "";
+      const controls = item.origen === "extra"
+        ? `
+          <div class="flex items-center gap-1" onclick="event.stopPropagation()">
+            <button onclick="changeExtraSuperQty(event, '${escAttr(item.ing_id)}', '${escAttr(item.extraSuperKey)}', -1)" class="w-6 h-6 rounded-lg bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700">-</button>
+            <span class="text-[11px] font-semibold w-4 text-center">${item.envases}</span>
+            <button onclick="changeExtraSuperQty(event, '${escAttr(item.ing_id)}', '${escAttr(item.extraSuperKey)}', 1)" class="w-6 h-6 rounded-lg bg-[#fcf8f5] border border-zinc-200 text-xs font-bold text-zinc-700">+</button>
+            <button onclick="removeExtraFromCompra(event, '${escAttr(item.key)}')" title="Quitar de la cesta" class="w-6 h-6 rounded-lg text-zinc-400 hover:bg-red-50 hover:text-red-500 text-xs ml-0.5">✕</button>
+          </div>
+        `
+        : `
+          <button onclick="removeMenuIngFromCompra(event, '${escAttr(item.ing_id)}')" title="Ya lo tengo (quitar de la lista)" class="w-6 h-6 rounded-lg text-zinc-400 hover:bg-red-50 hover:text-red-500 text-xs shrink-0">✕</button>
+        `;
 
       return `
-        <div onclick="toggleCheckItem('${escAttr(item.ing_id)}')" class="glass rounded-3xl p-3 flex items-center justify-between gap-2 cursor-pointer transition ${checked ? 'opacity-45' : ''}">
+        <div onclick="toggleCheckItem('${escAttr(item.key)}')" class="glass rounded-3xl p-3 flex items-center justify-between gap-2 cursor-pointer transition ${checked ? 'opacity-45' : ''}">
           <div class="flex items-center gap-3 min-w-0">
             <div class="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${checked ? 'bg-zinc-900 border-zinc-900 text-white' : 'border-zinc-300 bg-white'}">${checked ? '✓' : ''}</div>
             ${img ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-9 h-9 object-contain rounded-xl bg-white border border-zinc-100 shrink-0">` : ''}
             <div class="min-w-0">
-              <p class="text-sm font-medium truncate ${checked ? 'line-through text-zinc-400' : 'text-zinc-900'}">${escHtml(item.nombre)}</p>
-              <p class="text-[11px] text-zinc-500 truncate">${item.envases} env.${item.extra > 0 ? ' (extra)' : ''} · ${notaSub}</p>
+              <div class="flex items-center gap-1.5 min-w-0">
+                <p class="text-sm font-medium truncate ${checked ? 'line-through text-zinc-400' : 'text-zinc-900'}">${escHtml(item.nombre)}</p>
+                ${badgeElegido}
+              </div>
+              <p class="text-[11px] text-zinc-500 truncate">${item.envases} env. · ${notaSub}</p>
             </div>
           </div>
-          <div class="flex items-center shrink-0">
-            ${controlesExtra}
-            <span class="text-xs font-bold text-zinc-800 pl-1">${item.bestPackPrice > 0 ? formatEur(item.bestPackPrice * item.envases) : '-'}</span>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="text-xs font-bold text-zinc-800">${priceToDisplay > 0 ? formatEur(priceToDisplay * item.envases) : '-'}</span>
+            ${controls}
           </div>
         </div>
       `;
     }
 
     function renderCompra() {
-      const { items, libres } = buildCompraData();
+      const { items, libres, quitados } = buildCompraData();
+      const q = (document.getElementById("searchCompra")?.value || "").toLowerCase().trim();
 
       let totMerc = 0, totAlca = 0, totAhor = 0, totOptimo = 0;
       const gruposOptimo = { Mercadona: [], Alcampo: [], "Ahorramás": [], "Sin precio": [] };
@@ -1146,9 +1481,9 @@
           totAlca += toNum(item.p.precio_alcampo) * item.envases;
           totAhor += toNum(item.p.precio_ahorramas) * item.envases;
         }
-        if (item.bestPackSuper) {
-          totOptimo += item.bestPackPrice * item.envases;
-          gruposOptimo[item.bestPackSuper].push(item);
+        if (item.assignedSuper) {
+          totOptimo += item.assignedPrice * item.envases;
+          gruposOptimo[item.assignedSuper].push(item);
         } else {
           gruposOptimo["Sin precio"].push(item);
         }
@@ -1164,51 +1499,66 @@
 
       document.getElementById("superTotalsGrid").innerHTML = supers.map(s => {
         const isBest = s.total > 0 && s.total === minTotal;
+        const isFocused = state.compraMode === "todo" && state.focusSuper === s.name;
         return `
-          <div class="p-2.5 rounded-2xl border ${isBest ? 'border-emerald-500 bg-emerald-50/70' : 'border-zinc-200/80 bg-[#fcf8f5]'}">
-            <span class="text-[11px] text-zinc-500 block">${s.name}</span>
-            <span class="text-sm font-bold ${isBest ? 'text-emerald-700' : 'text-zinc-900'}">${formatEur(s.total)}</span>
-          </div>
+          <button type="button" onclick="toggleFocusSuper('${s.name}')" class="p-2.5 rounded-2xl border text-center transition active:scale-95 ${
+            isFocused
+              ? 'border-zinc-900 bg-zinc-900 text-white'
+              : (isBest ? 'border-emerald-500 bg-emerald-50/70' : 'border-zinc-200/80 bg-[#fcf8f5] hover:border-zinc-400')
+          }">
+            <span class="text-[11px] block ${isFocused ? 'text-zinc-300' : 'text-zinc-500'}">${s.name}</span>
+            <span class="text-sm font-bold ${isFocused ? 'text-white' : (isBest ? 'text-emerald-700' : 'text-zinc-900')}">${formatEur(s.total)}</span>
+          </button>
         `;
       }).join("");
 
+      const hint = document.getElementById("superFocusHint");
+      if (hint) {
+        hint.textContent = state.compraMode === "todo"
+          ? (state.focusSuper ? `Mostrando precios de ${state.focusSuper} (toca para quitar)` : "Toca un supermercado para ver toda tu cesta allí")
+          : "Respeta el supermercado que hayas elegido manualmente";
+      }
+
       const ahorroBox = document.getElementById("compraAhorroBox");
       const ahorroVal = document.getElementById("compraAhorroValor");
-      const diff = minTotal > 0 && totOptimo > 0 ? Math.max(0, minTotal - totOptimo) : 0;
+      const diff = minTotal > 0 && totOptimo > 0 ? (minTotal - totOptimo) : 0;
       if (state.compraMode === "optimo" && items.length > 0 && totOptimo > 0) {
         ahorroBox.classList.remove("hidden");
         ahorroVal.textContent = diff > 0.009
           ? `-${diff.toFixed(2).replace(".", ",")} € (total ${formatEur(totOptimo)})`
-          : `Igual que 1 súper (${formatEur(totOptimo)})`;
+          : `Total ${formatEur(totOptimo)}`;
       } else {
         ahorroBox.classList.add("hidden");
       }
 
-      const allIds = [...items.map(x => x.ing_id), ...libres.map(x => x.id)];
-      const doneCount = allIds.filter(id => !!state.checkedIds[id]).length;
-      const pendingCount = allIds.length - doneCount;
+      const allKeys = [...items.map(x => x.key), ...libres.map(x => x.key)];
+      const doneCount = allKeys.filter(k => !!state.checkedIds[k]).length;
+      const pendingCount = allKeys.length - doneCount;
       updateCompraBadges(pendingCount);
 
       const progBox = document.getElementById("compraProgressBox");
-      if (allIds.length > 0) {
+      if (allKeys.length > 0) {
         progBox.classList.remove("hidden");
-        document.getElementById("compraProgressText").textContent = `${doneCount}/${allIds.length}`;
-        document.getElementById("compraProgressBar").style.width = `${Math.round((doneCount / allIds.length) * 100)}%`;
+        document.getElementById("compraProgressText").textContent = `${doneCount}/${allKeys.length}`;
+        document.getElementById("compraProgressBar").style.width = `${Math.round((doneCount / allKeys.length) * 100)}%`;
       } else {
         progBox.classList.add("hidden");
       }
 
       const container = document.getElementById("shoppingListContainer");
-      if (allIds.length === 0) {
-        container.innerHTML = `<p class="text-xs text-zinc-500 text-center py-10 glass rounded-3xl">Asigna platos en el Menú o pulsa <b>+ Añadir</b> para meter productos.</p>`;
-        return;
-      }
+      const itemsFilt = q ? items.filter(x => x.nombre.toLowerCase().includes(q)) : items;
+      const libresFilt = q ? libres.filter(x => x.nombre.toLowerCase().includes(q)) : libres;
 
-      if (state.compraMode === "optimo") {
-        const secciones = Object.entries(gruposOptimo)
+      if (allKeys.length === 0) {
+        container.innerHTML = `<p class="text-xs text-zinc-500 text-center py-10 glass rounded-3xl">Asigna platos en el Menú o pulsa <b>+ Añadir</b> para meter productos.</p>`;
+      } else if (state.compraMode === "optimo") {
+        const gFilt = { Mercadona: [], Alcampo: [], "Ahorramás": [], "Sin precio": [] };
+        itemsFilt.forEach(it => gFilt[it.assignedSuper || "Sin precio"].push(it));
+
+        const secciones = Object.entries(gFilt)
           .filter(([, arr]) => arr.length > 0)
           .map(([supName, arr]) => {
-            const sub = arr.reduce((acc, x) => acc + x.bestPackPrice * x.envases, 0);
+            const sub = arr.reduce((acc, x) => acc + x.assignedPrice * x.envases, 0);
             return `
               <div class="space-y-2">
                 <div class="flex items-center justify-between px-1">
@@ -1220,21 +1570,48 @@
             `;
           }).join("");
 
-        const libresHtml = libres.length ? `
+        const libresHtml = libresFilt.length ? `
           <div class="space-y-2 pt-1">
-            <span class="text-xs font-bold uppercase tracking-wider text-zinc-500 px-1 block">Artículos libres (${libres.length})</span>
-            <div class="space-y-2">${libres.map(renderCompraItemCard).join("")}</div>
+            <span class="text-xs font-bold uppercase tracking-wider text-zinc-500 px-1 block">Artículos libres (${libresFilt.length})</span>
+            <div class="space-y-2">${libresFilt.map(renderCompraItemCard).join("")}</div>
           </div>
         ` : "";
 
-        container.innerHTML = secciones + libresHtml;
+        container.innerHTML = (secciones + libresHtml) || `<p class="text-xs text-zinc-400 text-center py-6">Sin coincidencias.</p>`;
       } else {
-        container.innerHTML = [...items, ...libres].map(renderCompraItemCard).join("");
+        container.innerHTML = [...itemsFilt, ...libresFilt].map(renderCompraItemCard).join("") || `<p class="text-xs text-zinc-400 text-center py-6">Sin coincidencias.</p>`;
+      }
+
+      // Acordeón de ingredientes del menú quitados
+      const quitBox = document.getElementById("quitadosContainer");
+      if (quitBox) {
+        if (!quitados.length) {
+          quitBox.innerHTML = "";
+        } else {
+          quitBox.innerHTML = `
+            <div class="glass rounded-3xl p-3 space-y-2">
+              <button type="button" onclick="state.showQuitados = !state.showQuitados; renderCompra()" class="w-full flex items-center justify-between text-xs font-semibold text-zinc-500 px-1">
+                <span>Ya lo tengo / Quitados del menú (${quitados.length})</span>
+                <span>${state.showQuitados ? "▲" : "▼"}</span>
+              </button>
+              ${state.showQuitados ? `
+                <div class="space-y-1.5 pt-1">
+                  ${quitados.map(qItem => `
+                    <div class="flex items-center justify-between px-3 py-2 rounded-2xl bg-[#fcf8f5] border border-zinc-200/70">
+                      <span class="text-xs text-zinc-600 line-through">${escHtml(qItem.nombre)} (${qItem.envases} env.)</span>
+                      <button type="button" onclick="restoreMenuIng('${escAttr(qItem.ing_id)}')" class="text-[11px] font-semibold text-zinc-900 bg-white border border-zinc-200 px-2.5 py-1 rounded-xl">Restaurar</button>
+                    </div>
+                  `).join("")}
+                </div>
+              ` : ""}
+            </div>
+          `;
+        }
       }
     }
 
-    function toggleCheckItem(id) {
-      state.checkedIds[id] = !state.checkedIds[id];
+    function toggleCheckItem(key) {
+      state.checkedIds[key] = !state.checkedIds[key];
       localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds));
       renderCompra();
     }
@@ -1244,10 +1621,36 @@
       if (!checkedCount) return;
       state.libresCompra = state.libresCompra.filter(l => !state.checkedIds[l.id]);
       localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
+      Object.keys(state.checkedIds).forEach(k => {
+        if (state.checkedIds[k] && k.includes("__") && !k.startsWith("menu__")) {
+          const [ingId, sup] = k.split("__");
+          if (state.extrasCompra[ingId]?.[sup]) {
+            delete state.extrasCompra[ingId][sup];
+            if (!Object.keys(state.extrasCompra[ingId]).length) delete state.extrasCompra[ingId];
+          }
+        }
+      });
+      saveExtras();
       state.checkedIds = {};
       localStorage.setItem("pickle_checked", "{}");
       renderCompra();
+      renderPrecios();
       showToast("Tachados limpiados");
+    }
+
+    function vaciarCesta() {
+      if (!confirm("¿Vaciar extras, artículos libres, tachados y quitados de la lista de compra?")) return;
+      state.extrasCompra = {};
+      state.libresCompra = [];
+      state.checkedIds = {};
+      state.ocultosMenu = {};
+      saveExtras();
+      localStorage.setItem("pickle_libres_compra", "[]");
+      localStorage.setItem("pickle_checked", "{}");
+      localStorage.setItem("pickle_ocultos_menu", "{}");
+      renderCompra();
+      renderPrecios();
+      showToast("Cesta vaciada");
     }
 
     // --- VISTA 4: PRECIOS ---
@@ -1279,14 +1682,14 @@
         const p = getPrecioObj(i.id);
         const ganador = p ? p.mas_barato_kg_l : "";
         if (state.precioFilter === "Todos") return true;
-        if (state.precioFilter === "En cesta") return (state.extrasCompra[i.id] || 0) > 0;
+        if (state.precioFilter === "En cesta") return getExtraQtyTotal(i.id) > 0;
         if (state.precioFilter === "Sin datos") return !p || ganador === "Sin datos";
         return ganador === state.precioFilter;
       });
 
       filtered.sort((a, b) => {
         if (sortMode === "cesta") {
-          const diff = (state.extrasCompra[b.id] || 0) - (state.extrasCompra[a.id] || 0);
+          const diff = getExtraQtyTotal(b.id) - getExtraQtyTotal(a.id);
           if (diff !== 0) return diff;
         } else if (sortMode === "ref") {
           const pa = getPrecioObj(a.id), pb = getPrecioObj(b.id);
@@ -1297,42 +1700,48 @@
         return a.nombre.localeCompare(b.nombre, "es");
       });
 
-      const cardSuper = (ingId, label, imgUrl, pack, ref, formato, esGanador) => `
-        <button type="button" onclick="openProductoZoom('${escAttr(ingId)}', '${escAttr(label)}')" class="w-full text-center rounded-2xl p-2 border flex flex-col items-center justify-between active:scale-95 transition cursor-pointer ${
-          esGanador
-            ? "bg-emerald-50/70 border-emerald-400/80"
-            : "bg-[#fcf8f5] border-zinc-200/60 hover:border-zinc-300"
-        }">
-          ${imgUrl ? `<img src="${imgUrl}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-10 h-10 object-contain mb-1 rounded-lg">` : ''}
-          <span class="text-[10px] font-medium ${esGanador ? 'text-emerald-700' : 'text-zinc-400'}">${label}</span>
-          <span class="text-xs font-bold text-zinc-900 mt-0.5">${formatEur(pack)}</span>
-          <span class="text-[10px] text-zinc-500">${formatEur(ref) !== "-" ? `${formatEur(ref)}/kg·L` : '—'}</span>
-          ${formato ? `<span class="mt-1 px-1.5 py-0.5 rounded-md bg-white/90 border border-zinc-200/70 text-[9px] font-medium text-zinc-600">${formato}</span>` : ''}
-        </button>
-      `;
+      const cardSuper = (ingId, label, imgUrl, pack, ref, formato, esGanador) => {
+        const qtyHere = getExtraQtyBySuper(ingId, label);
+        return `
+          <button type="button" onclick="openProductoZoom('${escAttr(ingId)}', '${escAttr(label)}')" class="relative w-full text-center rounded-2xl p-2 border flex flex-col items-center justify-between active:scale-95 transition cursor-pointer ${
+            esGanador
+              ? "bg-emerald-50/70 border-emerald-400/80"
+              : "bg-[#fcf8f5] border-zinc-200/60 hover:border-zinc-300"
+          }">
+            ${qtyHere > 0 ? `<span class="absolute top-1.5 right-1.5 min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center rounded-full bg-zinc-900 text-white text-[9px] font-bold">${qtyHere}</span>` : ""}
+            ${imgUrl ? `<img src="${imgUrl}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-10 h-10 object-contain mb-1 rounded-lg">` : ''}
+            <span class="text-[10px] font-medium ${esGanador ? 'text-emerald-700' : 'text-zinc-400'}">${label}</span>
+            <span class="text-xs font-bold text-zinc-900 mt-0.5">${formatEur(pack)}</span>
+            <span class="text-[10px] text-zinc-500">${formatEur(ref) !== "-" ? `${formatEur(ref)}/kg·L` : '—'}</span>
+            ${formato ? `<span class="mt-1 px-1.5 py-0.5 rounded-md bg-white/90 border border-zinc-200/70 text-[9px] font-medium text-zinc-600">${formato}</span>` : ''}
+          </button>
+        `;
+      };
 
       document.getElementById("preciosList").innerHTML = filtered.map(ing => {
         const p = getPrecioObj(ing.id);
+        const packBest = getSuperPackInfo(p);
         const img = getBestImage(p, ing.id);
         const cands = state.candidatos.filter(c => String(c.id_ingrediente) === String(ing.id));
         const ganador = p ? p.mas_barato_kg_l : "";
         const titulos = p ? parseTitulosDetalle(p.producto_detectado) : {};
-        const qtyExtra = state.extrasCompra[ing.id] || 0;
+        const qtyExtra = getExtraQtyTotal(ing.id);
+        const defaultAddSup = packBest ? packBest.sup : "auto";
 
         const cestaControl = qtyExtra > 0 ? `
           <div class="flex items-center gap-0.5 bg-zinc-900 text-white rounded-xl h-7 px-1">
-            <button type="button" onclick="quickExtra('${escAttr(ing.id)}', -1)" class="w-5 h-5 flex items-center justify-center text-xs font-bold">-</button>
+            <button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(getExtraSupersLabel(ing.id)[0]?.[0] || defaultAddSup)}', -1)" class="w-5 h-5 flex items-center justify-center text-xs font-bold">-</button>
             <span class="text-[11px] font-bold min-w-[14px] text-center">${qtyExtra}</span>
-            <button type="button" onclick="quickExtra('${escAttr(ing.id)}', 1)" class="w-5 h-5 flex items-center justify-center text-xs font-bold">+</button>
+            <button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(getExtraSupersLabel(ing.id)[0]?.[0] || defaultAddSup)}', 1)" class="w-5 h-5 flex items-center justify-center text-xs font-bold">+</button>
           </div>
         ` : `
-          <button type="button" onclick="quickExtra('${escAttr(ing.id)}', 1)" title="Añadir a la compra" class="h-7 px-2.5 rounded-xl text-[11px] font-bold bg-zinc-900/5 hover:bg-zinc-900/10 text-zinc-800 transition active:scale-95">+</button>
+          <button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(defaultAddSup)}', 1)" title="Añadir más barato a la compra" class="h-7 px-2.5 rounded-xl text-[11px] font-bold bg-zinc-900/5 hover:bg-zinc-900/10 text-zinc-800 transition active:scale-95">+</button>
         `;
 
         return `
           <div class="glass rounded-3xl p-3.5 space-y-3">
             <div class="flex justify-between items-center gap-2">
-              <div onclick="openProductoZoom('${escAttr(ing.id)}', '${escAttr(ganador || "Mercadona")}')" class="flex items-center gap-3 min-w-0 cursor-pointer">
+              <div onclick="openProductoZoom('${escAttr(ing.id)}', '${escAttr(ganador && ganador !== 'Sin datos' ? ganador : 'Mercadona')}')" class="flex items-center gap-3 min-w-0 cursor-pointer">
                 ${img
                   ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-11 h-11 object-contain rounded-2xl bg-white border border-zinc-100 shrink-0">`
                   : `<div class="w-11 h-11 rounded-2xl bg-zinc-100 flex items-center justify-center text-zinc-400 text-xs shrink-0">🛒</div>`}
@@ -1380,7 +1789,7 @@
       const titulo = titulos[superName] || ing.nombre;
       const formato = extraerFormato(titulo);
       const esGanador = p.mas_barato_kg_l === superName;
-      const qtyExtra = state.extrasCompra[ing.id] || 0;
+      const qtyThisSuper = getExtraQtyBySuper(ing.id, superName);
       const webUrl = superName === "Mercadona"
         ? (d.raw ? `https://tienda.mercadona.es/product/${String(d.raw).trim()}/` : "")
         : (String(d.raw || "").startsWith("http") ? d.raw : "");
@@ -1421,9 +1830,14 @@
             </div>
           </div>
 
-          <button type="button" onclick="quickExtra('${escAttr(ing.id)}', 1); openProductoZoom('${escAttr(ing.id)}', '${escAttr(superName)}')" class="w-full py-3 rounded-2xl bg-zinc-900 text-white text-xs font-semibold active:scale-95 transition">
-            ${qtyExtra > 0 ? `+1 a la cesta (llevas ${qtyExtra})` : '🛒 Añadir a la cesta'}
-          </button>
+          <div class="flex gap-2">
+            ${qtyThisSuper > 0 ? `
+              <button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(superName)}', -1); openProductoZoom('${escAttr(ing.id)}', '${escAttr(superName)}')" class="w-12 py-3 rounded-2xl bg-zinc-100 text-zinc-900 text-sm font-bold active:scale-95 transition">-</button>
+            ` : ""}
+            <button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(superName)}', 1); openProductoZoom('${escAttr(ing.id)}', '${escAttr(superName)}')" class="flex-1 py-3 rounded-2xl bg-zinc-900 text-white text-xs font-semibold active:scale-95 transition">
+              ${qtyThisSuper > 0 ? `+1 de ${superName} (llevas ${qtyThisSuper})` : `Añadir de ${superName} a la cesta`}
+            </button>
+          </div>
 
           <div class="flex gap-2">
             ${webUrl ? `<a href="${webUrl}" target="_blank" rel="noopener" class="flex-1 text-center py-2.5 rounded-2xl border border-zinc-300 text-xs font-semibold text-zinc-800 hover:bg-zinc-50 transition">Ver en ${superName} ↗</a>` : ""}
@@ -1446,7 +1860,7 @@
 
     function openCandidatosModal(ingId, nombre) {
       const cands = state.candidatos.filter(c => String(c.id_ingrediente) === String(ingId));
-      const groups = ["Mercadona", "Alcampo", "Ahorramás"].map(superName => {
+      const groups = SUPERS.map(superName => {
         const list = cands.filter(c => c.supermercado === superName);
         if (!list.length) return "";
         return `
