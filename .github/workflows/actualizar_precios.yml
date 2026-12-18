@@ -1,31 +1,35 @@
 name: Actualizar Precios Supermercados
 
 on:
-  push:
-    paths:
-      - 'scraper_supermercados.py'
-  schedule:
-    - cron: '0 6 * * *'
   workflow_dispatch:
+    inputs:
+      ing_id:
+        description: "ID de un solo ingrediente (vacío = todos)"
+        required: false
+        default: ""
+  schedule:
+    - cron: "0 7 * * *"
 
 jobs:
-  scrape:
+  rastrear:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Descargar código
+      - name: Descargar repositorio
         uses: actions/checkout@v4
 
       - name: Configurar Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: "3.11"
 
-      - name: Instalar dependencias y Chromium
+      - name: Instalar dependencias
         run: |
-          pip install -r requirements.txt
+          pip install requests gspread google-auth beautifulsoup4 playwright
           playwright install chromium
 
-      - name: Ejecutar Scraper
+      - name: Ejecutar scraper
         env:
           GOOGLE_CREDENTIALS_JSON: ${{ secrets.GOOGLE_CREDENTIALS_JSON }}
+          TARGET_ING_ID: ${{ github.event.inputs.ing_id }}
         run: python scraper_supermercados.py
