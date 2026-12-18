@@ -108,7 +108,7 @@
         <button onclick="lanzarScraperGithub()" title="Actualizar precios (GitHub Actions)" class="w-9 h-9 flex items-center justify-center rounded-2xl glass text-zinc-700 text-sm active:scale-95 transition">
           ⚡
         </button>
-        <button onclick="openConfigModal()" title="Configuración y copia de seguridad" class="w-9 h-9 flex items-center justify-center rounded-2xl glass text-zinc-700 active:scale-95 transition">
+        <button onclick="openConfigModal()" title="Configuración y mantenimiento" class="w-9 h-9 flex items-center justify-center rounded-2xl glass text-zinc-700 active:scale-95 transition">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
             <circle cx="12" cy="12" r="3"/>
@@ -129,6 +129,9 @@
           <span id="menuTotalCost" class="text-2xl font-bold tracking-tight text-zinc-900">0,00 €</span>
         </div>
         <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
+          <button onclick="openPlantillasModal()" title="Guardar o aplicar plantillas" class="px-3 py-2.5 rounded-2xl bg-zinc-900/5 hover:bg-zinc-900/10 text-zinc-800 text-xs font-semibold active:scale-95 transition">
+            Plantillas
+          </button>
           <button onclick="autocompletarMenu()" title="Rellenar huecos libres con recetas al azar" class="save-lock px-3 py-2.5 rounded-2xl bg-zinc-900/5 hover:bg-zinc-900/10 text-zinc-800 text-xs font-semibold active:scale-95 transition">
             🎲 Rellenar
           </button>
@@ -157,7 +160,6 @@
     <!-- VISTA 3: COMPRA -->
     <section id="view-compra" class="hidden">
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <!-- Columna izquierda / fija en escritorio -->
         <div id="compraSidebar" class="lg:col-span-5 lg:sticky lg:top-20 space-y-3">
           <div class="glass rounded-3xl p-4 space-y-3">
             <div class="flex items-center justify-between gap-2">
@@ -205,7 +207,16 @@
               <span id="compraAhorroValor" class="text-xs font-bold text-emerald-700">-0,00 €</span>
             </div>
 
-            <!-- Botón Modo En el Súper -->
+            <!-- Acciones de Tanda 2 -->
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" onclick="openGuardarTicketModal()" class="py-2.5 rounded-2xl bg-zinc-900 text-white text-xs font-semibold transition active:scale-[0.99]">
+                Guardar ticket
+              </button>
+              <button type="button" onclick="openHistorialComprasModal()" class="py-2.5 rounded-2xl bg-zinc-900/5 hover:bg-zinc-900/10 text-zinc-900 text-xs font-semibold transition active:scale-[0.99]">
+                Historial
+              </button>
+            </div>
+
             <button type="button" onclick="toggleSuperMode(true)" class="w-full py-2.5 rounded-2xl bg-zinc-900/5 hover:bg-zinc-900/10 text-zinc-900 text-xs font-semibold flex items-center justify-center gap-2 transition active:scale-[0.99]">
               <span>🛒 Modo «En el súper» (pantalla fija)</span>
             </button>
@@ -224,7 +235,6 @@
           <input id="searchCompra" type="text" oninput="renderCompra()" placeholder="Filtrar mi lista de compra..." class="w-full glass rounded-2xl px-4 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
         </div>
 
-        <!-- Columna derecha: Lista -->
         <div class="lg:col-span-7 space-y-3">
           <div id="shoppingListContainer" class="space-y-2.5"></div>
           <div id="quitadosContainer"></div>
@@ -328,11 +338,14 @@
 
     let state = {
       apiUrl: localStorage.getItem("pickle_api_url") || "",
+      apiKey: localStorage.getItem("pickle_api_key") || "",
       ingredientes: [],
       precios: [],
       candidatos: [],
       recetas: [],
       menu: [],
+      historialCompras: [],
+      plantillasMenu: [],
       checkedIds: JSON.parse(localStorage.getItem("pickle_checked") || "{}"),
       extrasCompra: JSON.parse(localStorage.getItem("pickle_extras_compra") || "{}"),
       libresCompra: JSON.parse(localStorage.getItem("pickle_libres_compra") || "[]"),
@@ -354,6 +367,7 @@
     let wakeLock = null;
     let toastTimer = null;
     let currentUndoFn = null;
+    let syncCompraTimer = null;
 
     function showToast(msg, undoFn = null) {
       const box = document.getElementById("toastBox");
@@ -394,10 +408,50 @@
 
     function saveExtras() {
       localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra));
+      scheduleSyncCompraState();
     }
 
     function saveNotas() {
       localStorage.setItem("pickle_notas_compra", JSON.stringify(state.notasCompra));
+      scheduleSyncCompraState();
+    }
+
+    function saveChecked() {
+      localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds));
+      scheduleSyncCompraState();
+    }
+
+    function saveLibres() {
+      localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
+      scheduleSyncCompraState();
+    }
+
+    function saveOcultos() {
+      localStorage.setItem("pickle_ocultos_menu", JSON.stringify(state.ocultosMenu));
+      scheduleSyncCompraState();
+    }
+
+    // Sincronización diferida de Compra_Activa con Google Sheets (#1)
+    function scheduleSyncCompraState() {
+      if (!state.apiUrl) return;
+      clearTimeout(syncCompraTimer);
+      syncCompraTimer = setTimeout(async () => {
+        const res = await apiPost({
+          action: "save_compra_state",
+          state: {
+            extrasCompra: state.extrasCompra,
+            libresCompra: state.libresCompra,
+            checkedIds: state.checkedIds,
+            ocultosMenu: state.ocultosMenu,
+            notasCompra: state.notasCompra,
+            presupuestoObjetivo: state.presupuestoObjetivo
+          }
+        }, true);
+        if (res && res.ok) {
+          const hora = new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+          document.getElementById("syncStatus").textContent = `Sincronizado · ${hora}`;
+        }
+      }, 900);
     }
 
     function saveCache() {
@@ -408,7 +462,9 @@
           precios: state.precios,
           candidatos: state.candidatos,
           recetas: state.recetas,
-          menu: state.menu
+          menu: state.menu,
+          historialCompras: state.historialCompras,
+          plantillasMenu: state.plantillasMenu
         }));
       } catch {}
     }
@@ -427,6 +483,8 @@
           ingredientes: Array.isArray(r.ingredientes) ? r.ingredientes : safeJsonParse(r.ingredientes_json, [])
         }));
         state.menu = c.menu || [];
+        state.historialCompras = c.historialCompras || [];
+        state.plantillasMenu = c.plantillasMenu || [];
         normalizeExtrasCompra();
         renderAll();
         return true;
@@ -450,7 +508,7 @@
           changed = true;
         }
       });
-      if (changed) saveExtras();
+      if (changed) localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra));
     }
 
     function getExtraQtyTotal(ingId) {
@@ -480,7 +538,6 @@
       else loadAllData(hadCache);
     });
 
-    // Atajos de teclado en PC (#26)
     window.addEventListener("keydown", e => {
       const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
       const typing = tag === "input" || tag === "textarea" || tag === "select";
@@ -519,18 +576,25 @@
           </div>
           <div class="grid grid-cols-2 gap-2.5">
             <div class="space-y-1.5">
+              <label class="text-xs font-semibold text-zinc-700 block">Clave API (opcional)</label>
+              <input id="inputApiKey" type="password" value="${escHtml(state.apiKey)}" placeholder="Si pusiste API_KEY" class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2 text-xs focus:outline-none focus:border-zinc-900">
+            </div>
+            <div class="space-y-1.5">
               <label class="text-xs font-semibold text-zinc-700 block">Tope semanal (€)</label>
               <input id="inputBudgetTarget" type="number" min="0" step="1" value="${state.presupuestoObjetivo || ''}" placeholder="Ej. 65" class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2 text-xs focus:outline-none focus:border-zinc-900">
             </div>
-            <div class="space-y-1.5">
-              <label class="text-xs font-semibold text-zinc-700 block">Token GitHub (⚡)</label>
-              <input id="inputGhToken" type="password" value="${escHtml(localStorage.getItem('pickle_gh_token') || '')}" placeholder="github_pat_..." class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2 text-xs focus:outline-none focus:border-zinc-900">
-            </div>
+          </div>
+          <div class="space-y-1.5">
+            <label class="text-xs font-semibold text-zinc-700 block">Token GitHub (para lanzar ⚡)</label>
+            <input id="inputGhToken" type="password" value="${escHtml(localStorage.getItem('pickle_gh_token') || '')}" placeholder="github_pat_..." class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2 text-xs focus:outline-none focus:border-zinc-900">
           </div>
           <button onclick="saveApiUrl()" class="w-full py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold active:scale-95 transition">Guardar y conectar</button>
 
           <div class="pt-3 border-t border-zinc-200 space-y-2">
-            <span class="text-xs font-semibold text-zinc-700 block">Copia de seguridad local (cesta, notas y ajustes)</span>
+            <span class="text-xs font-semibold text-zinc-700 block">Mantenimiento y copia local</span>
+            <button type="button" onclick="limpiarCandidatosViejos()" class="save-lock w-full py-2.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200 hover:border-zinc-400 text-zinc-800 text-xs font-semibold transition">
+              Limpiar candidatos huérfanos en Google Sheets
+            </button>
             <div class="grid grid-cols-2 gap-2">
               <button type="button" onclick="exportBackup()" class="py-2.5 rounded-2xl bg-zinc-100 hover:bg-zinc-200/70 text-zinc-800 text-xs font-semibold transition">Exportar JSON</button>
               <label class="py-2.5 rounded-2xl bg-zinc-100 hover:bg-zinc-200/70 text-zinc-800 text-xs font-semibold text-center cursor-pointer transition">
@@ -543,6 +607,16 @@
       `);
     }
 
+    async function limpiarCandidatosViejos() {
+      const res = await apiPost({ action: "clean_candidatos" });
+      if (res && res.ok) {
+        showToast(res.removed > 0 ? `Limpiados ${res.removed} candidatos` : "Todo limpio");
+        await loadAllData();
+      } else {
+        showToast("No se pudo limpiar (revisa Apps Script)");
+      }
+    }
+
     function openBudgetPrompt() {
       const actual = state.presupuestoObjetivo ? String(state.presupuestoObjetivo) : "";
       const val = prompt("Tope de presupuesto semanal en € (0 para quitar):", actual);
@@ -550,6 +624,7 @@
       const num = Math.max(0, Number(String(val).replace(",", ".")) || 0);
       state.presupuestoObjetivo = num;
       localStorage.setItem("pickle_budget_target", String(num));
+      scheduleSyncCompraState();
       renderMenu();
       renderCompra();
       showToast(num > 0 ? `Tope fijado: ${formatEur(num)}` : "Tope eliminado");
@@ -558,6 +633,7 @@
     function exportBackup() {
       const data = {
         apiUrl: state.apiUrl,
+        apiKey: state.apiKey,
         checkedIds: state.checkedIds,
         extrasCompra: state.extrasCompra,
         libresCompra: state.libresCompra,
@@ -588,26 +664,15 @@
             state.apiUrl = d.apiUrl;
             localStorage.setItem("pickle_api_url", d.apiUrl);
           }
-          if (d.checkedIds) {
-            state.checkedIds = d.checkedIds;
-            localStorage.setItem("pickle_checked", JSON.stringify(d.checkedIds));
+          if (typeof d.apiKey === "string") {
+            state.apiKey = d.apiKey;
+            localStorage.setItem("pickle_api_key", d.apiKey);
           }
-          if (d.extrasCompra) {
-            state.extrasCompra = d.extrasCompra;
-            saveExtras();
-          }
-          if (Array.isArray(d.libresCompra)) {
-            state.libresCompra = d.libresCompra;
-            localStorage.setItem("pickle_libres_compra", JSON.stringify(d.libresCompra));
-          }
-          if (d.ocultosMenu) {
-            state.ocultosMenu = d.ocultosMenu;
-            localStorage.setItem("pickle_ocultos_menu", JSON.stringify(d.ocultosMenu));
-          }
-          if (d.notasCompra) {
-            state.notasCompra = d.notasCompra;
-            saveNotas();
-          }
+          if (d.checkedIds) state.checkedIds = d.checkedIds;
+          if (d.extrasCompra) state.extrasCompra = d.extrasCompra;
+          if (Array.isArray(d.libresCompra)) state.libresCompra = d.libresCompra;
+          if (d.ocultosMenu) state.ocultosMenu = d.ocultosMenu;
+          if (d.notasCompra) state.notasCompra = d.notasCompra;
           if (typeof d.presupuestoObjetivo === "number") {
             state.presupuestoObjetivo = d.presupuestoObjetivo;
             localStorage.setItem("pickle_budget_target", String(d.presupuestoObjetivo));
@@ -624,6 +689,12 @@
             state.precioView = d.precioView;
             localStorage.setItem("pickle_precio_view", d.precioView);
           }
+          localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds));
+          localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra));
+          localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
+          localStorage.setItem("pickle_ocultos_menu", JSON.stringify(state.ocultosMenu));
+          localStorage.setItem("pickle_notas_compra", JSON.stringify(state.notasCompra));
+          scheduleSyncCompraState();
           applyCompraModeButtons();
           updateDensityButton();
           closeModal();
@@ -642,6 +713,11 @@
       state.apiUrl = val;
       localStorage.setItem("pickle_api_url", val);
 
+      const keyVal = document.getElementById("inputApiKey")?.value.trim() || "";
+      state.apiKey = keyVal;
+      if (keyVal) localStorage.setItem("pickle_api_key", keyVal);
+      else localStorage.removeItem("pickle_api_key");
+
       const bVal = Math.max(0, Number(String(document.getElementById("inputBudgetTarget")?.value || "").replace(",", ".")) || 0);
       state.presupuestoObjetivo = bVal;
       localStorage.setItem("pickle_budget_target", String(bVal));
@@ -649,8 +725,15 @@
       const ghTok = document.getElementById("inputGhToken")?.value.trim() || "";
       if (ghTok) localStorage.setItem("pickle_gh_token", ghTok);
       else localStorage.removeItem("pickle_gh_token");
+
       closeModal();
       loadAllData();
+    }
+
+    function buildGetUrl() {
+      if (!state.apiKey) return state.apiUrl;
+      const sep = state.apiUrl.includes("?") ? "&" : "?";
+      return `${state.apiUrl}${sep}key=${encodeURIComponent(state.apiKey)}`;
     }
 
     async function loadAllData(isBackground = false) {
@@ -661,7 +744,7 @@
       icon.classList.add("animate-spin");
 
       try {
-        const res = await fetch(state.apiUrl);
+        const res = await fetch(buildGetUrl());
         const json = await res.json();
         if (json.ok) {
           state.ingredientes = json.data.ingredientes || [];
@@ -672,13 +755,45 @@
             ingredientes: safeJsonParse(r.ingredientes_json, [])
           }));
           state.menu = json.data.menu || [];
+          state.historialCompras = json.data.historial_compras || [];
+          state.plantillasMenu = json.data.plantillas_menu || [];
+
+          // Aplicar estado sincronizado de Compra_Activa si existe en Sheets
+          const cs = json.data.compra_state;
+          if (cs && typeof cs === "object" && Object.keys(cs).length > 0) {
+            if (cs.extrasCompra && typeof cs.extrasCompra === "object") {
+              state.extrasCompra = cs.extrasCompra;
+              localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra));
+            }
+            if (Array.isArray(cs.libresCompra)) {
+              state.libresCompra = cs.libresCompra;
+              localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
+            }
+            if (cs.checkedIds && typeof cs.checkedIds === "object") {
+              state.checkedIds = cs.checkedIds;
+              localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds));
+            }
+            if (cs.ocultosMenu && typeof cs.ocultosMenu === "object") {
+              state.ocultosMenu = cs.ocultosMenu;
+              localStorage.setItem("pickle_ocultos_menu", JSON.stringify(state.ocultosMenu));
+            }
+            if (cs.notasCompra && typeof cs.notasCompra === "object") {
+              state.notasCompra = cs.notasCompra;
+              localStorage.setItem("pickle_notas_compra", JSON.stringify(state.notasCompra));
+            }
+            if (typeof cs.presupuestoObjetivo === "number") {
+              state.presupuestoObjetivo = cs.presupuestoObjetivo;
+              localStorage.setItem("pickle_budget_target", String(state.presupuestoObjetivo));
+            }
+          }
+
           normalizeExtrasCompra();
           saveCache();
           const hora = new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
           syncEl.textContent = `Actualizado · ${hora}`;
           renderAll();
         } else {
-          syncEl.textContent = "Error al leer los datos";
+          syncEl.textContent = json.error || "Error al leer los datos";
         }
       } catch (err) {
         syncEl.textContent = isBackground ? "Modo caché (sin conexión)" : "Sin conexión con Apps Script";
@@ -687,26 +802,30 @@
       }
     }
 
-    // Bloqueo optimista contra dobles clics (#37)
-    async function apiPost(payload) {
+    async function apiPost(payload, silent = false) {
       if (!state.apiUrl) return null;
-      if (state.isSaving) return null;
-      state.isSaving = true;
-      document.body.classList.add("is-saving");
-      document.getElementById("syncStatus").textContent = "Guardando cambios...";
+      if (!silent && state.isSaving) return null;
+      if (!silent) {
+        state.isSaving = true;
+        document.body.classList.add("is-saving");
+        document.getElementById("syncStatus").textContent = "Guardando cambios...";
+      }
       try {
+        const body = state.apiKey ? { ...payload, api_key: state.apiKey } : payload;
         const res = await fetch(state.apiUrl, {
           method: "POST",
           headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify(payload)
+          body: JSON.stringify(body)
         });
         return await res.json();
       } catch (err) {
-        document.getElementById("syncStatus").textContent = "Error al guardar";
+        if (!silent) document.getElementById("syncStatus").textContent = "Error al guardar";
         return null;
       } finally {
-        state.isSaving = false;
-        document.body.classList.remove("is-saving");
+        if (!silent) {
+          state.isSaving = false;
+          document.body.classList.remove("is-saving");
+        }
       }
     }
 
@@ -758,6 +877,12 @@
     }
 
     function formatEur(num) {
+      if (num === null || num === undefined || num === "") return "-";
+      const n = Number(String(num).replace("€", "").replace(/\s/g, "").replace(",", "."));
+      return isNaN(n) ? "-" : n.toFixed(2).replace(".", ",") + " €";
+    }
+
+    function formatEurNonZero(num) {
       if (num === null || num === undefined || num === "") return "-";
       const n = Number(String(num).replace("€", "").replace(/\s/g, "").replace(",", "."));
       return isNaN(n) || n === 0 ? "-" : n.toFixed(2).replace(".", ",") + " €";
@@ -991,6 +1116,77 @@
       }
     }
 
+    // Plantillas de menú (#17)
+    function openPlantillasModal() {
+      const listHtml = state.plantillasMenu.map(tpl => {
+        const items = safeJsonParse(tpl.items_json, []);
+        return `
+          <div class="flex items-center justify-between gap-2 p-3 rounded-2xl border border-zinc-200/80 bg-white">
+            <div class="min-w-0">
+              <p class="text-xs font-bold text-zinc-900 truncate">${escHtml(tpl.nombre)}</p>
+              <p class="text-[10px] text-zinc-500">${items.length} turnos · ${escHtml(tpl.fecha || "")}</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="aplicarPlantillaMenu('${escAttr(tpl.id)}')" class="save-lock px-3 py-1.5 rounded-xl bg-zinc-900 text-white text-[11px] font-semibold">Aplicar</button>
+              <button type="button" onclick="borrarPlantillaMenu('${escAttr(tpl.id)}')" class="save-lock w-7 h-7 rounded-xl text-zinc-400 hover:bg-red-50 hover:text-red-500 text-xs">✕</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-bold">Plantillas de menú</h2>
+            <button onclick="closeModal()" class="text-zinc-400 text-sm">Cerrar</button>
+          </div>
+          <div class="p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200/80 flex gap-2">
+            <input id="inputTplNombre" type="text" placeholder="Nombre (ej. Semana ahorro)..." class="flex-1 min-w-0 border border-zinc-200 rounded-xl px-3 py-2 text-xs bg-white focus:outline-none">
+            <button type="button" onclick="guardarPlantillaActual()" class="save-lock px-3.5 py-2 rounded-xl bg-zinc-900 text-white text-xs font-semibold shrink-0">Guardar actual</button>
+          </div>
+          <div class="space-y-2">
+            ${listHtml || '<p class="text-xs text-zinc-400 text-center py-6">Aún no tienes plantillas guardadas.</p>'}
+          </div>
+        </div>
+      `);
+    }
+
+    async function guardarPlantillaActual() {
+      if (!state.menu.length) return showToast("El menú actual está vacío");
+      const nombre = document.getElementById("inputTplNombre")?.value.trim();
+      if (!nombre) return showToast("Escribe un nombre");
+      const res = await apiPost({ action: "save_plantilla_menu", nombre, items: state.menu });
+      if (res && res.ok) {
+        showToast("Plantilla guardada");
+        await loadAllData();
+        openPlantillasModal();
+      } else {
+        showToast("Error al guardar plantilla");
+      }
+    }
+
+    async function aplicarPlantillaMenu(id) {
+      const tpl = state.plantillasMenu.find(x => String(x.id) === String(id));
+      if (!tpl) return;
+      if (state.menu.length && !confirm(`¿Sustituir tu menú actual por «${tpl.nombre}»?`)) return;
+      const items = safeJsonParse(tpl.items_json, []);
+      state.menu = items;
+      saveCache();
+      closeModal();
+      renderAll();
+      await apiPost({ action: "save_menu", items });
+      showToast(`Plantilla «${tpl.nombre}» aplicada`);
+    }
+
+    async function borrarPlantillaMenu(id) {
+      if (!confirm("¿Eliminar esta plantilla?")) return;
+      const res = await apiPost({ action: "delete_plantilla_menu", id });
+      if (res && res.ok) {
+        await loadAllData();
+        openPlantillasModal();
+      }
+    }
+
     async function autocompletarMenu() {
       if (!state.recetas.length) return showToast("Crea primero alguna receta");
       let añadidos = 0;
@@ -1017,7 +1213,7 @@
       const backupMenu = state.menu.map(m => ({ ...m }));
       state.menu = [];
       state.ocultosMenu = {};
-      localStorage.setItem("pickle_ocultos_menu", "{}");
+      saveOcultos();
       saveCache();
       renderAll();
       await apiPost({ action: "save_menu", items: [] });
@@ -1310,6 +1506,181 @@
     }
 
     // --- VISTA 3: LISTA DE LA COMPRA ---
+    function getCompraTotalsResumen() {
+      const { items } = buildCompraData();
+      let totMerc = 0, totAlca = 0, totAhor = 0, totOptimo = 0;
+      items.forEach(item => {
+        if (item.p) {
+          totMerc += toNum(item.p.precio_mercadona) * item.envases;
+          totAlca += toNum(item.p.precio_alcampo) * item.envases;
+          totAhor += toNum(item.p.precio_ahorramas) * item.envases;
+        }
+        if (item.assignedSuper) totOptimo += item.assignedPrice * item.envases;
+      });
+      const valid = [totMerc, totAlca, totAhor].filter(v => v > 0);
+      const minTotal = valid.length ? Math.min(...valid) : 0;
+      const estimado = state.compraMode === "optimo"
+        ? totOptimo
+        : (state.focusSuper === "Mercadona" ? totMerc : state.focusSuper === "Alcampo" ? totAlca : state.focusSuper === "Ahorramás" ? totAhor : minTotal);
+      return { totMerc, totAlca, totAhor, totOptimo, minTotal, estimado };
+    }
+
+    function openGuardarTicketModal() {
+      const { items, libres } = buildCompraData();
+      if (!items.length && !libres.length) return showToast("La cesta está vacía");
+      const { estimado } = getCompraTotalsResumen();
+      const supDefault = state.compraMode === "optimo" ? "Varios" : (state.focusSuper || "Varios");
+
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-bold">Guardar compra en Historial</h2>
+            <button onclick="closeModal()" class="text-zinc-400 text-sm">Cerrar</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <div class="space-y-1">
+              <label class="text-[11px] font-semibold text-zinc-600 block">Supermercado</label>
+              <select id="ticketSuper" class="w-full border border-zinc-200 rounded-xl px-2.5 py-2 text-xs bg-white">
+                <option value="Varios" ${supDefault === "Varios" ? "selected" : ""}>Varios</option>
+                <option value="Mercadona" ${supDefault === "Mercadona" ? "selected" : ""}>Mercadona</option>
+                <option value="Alcampo" ${supDefault === "Alcampo" ? "selected" : ""}>Alcampo</option>
+                <option value="Ahorramás" ${supDefault === "Ahorramás" ? "selected" : ""}>Ahorramás</option>
+              </select>
+            </div>
+            <div class="space-y-1">
+              <label class="text-[11px] font-semibold text-zinc-600 block">Estimado app</label>
+              <div class="w-full border border-zinc-200 bg-[#fcf8f5] rounded-xl px-3 py-2 text-xs font-bold text-zinc-900">${formatEur(estimado)}</div>
+            </div>
+          </div>
+          <div class="space-y-1">
+            <label class="text-[11px] font-semibold text-zinc-600 block">Ticket real pagado en € (opcional)</label>
+            <input id="ticketRealInput" type="number" step="0.01" min="0" placeholder="Ej. 14,35" class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-zinc-900">
+          </div>
+          <label class="flex items-center gap-2 text-xs text-zinc-600">
+            <input id="ticketClearCheck" type="checkbox" class="rounded">
+            <span>Vaciar extras y artículos libres al guardar</span>
+          </label>
+          <button type="button" onclick="confirmarGuardarTicket(${estimado.toFixed(2)})" class="save-lock w-full py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold active:scale-95 transition">Guardar en Google Sheets</button>
+        </div>
+      `);
+    }
+
+    async function confirmarGuardarTicket(estimadoNum) {
+      const sup = document.getElementById("ticketSuper")?.value || "Varios";
+      const realRaw = document.getElementById("ticketRealInput")?.value || "";
+      const limpiar = !!document.getElementById("ticketClearCheck")?.checked;
+
+      const snapshot = {
+        extrasCompra: state.extrasCompra,
+        libresCompra: state.libresCompra
+      };
+
+      const res = await apiPost({
+        action: "save_historial_compra",
+        supermercado: sup,
+        estimado: Number(estimadoNum) || 0,
+        ticket_real: realRaw !== "" ? Number(String(realRaw).replace(",", ".")) : "",
+        items: snapshot
+      });
+
+      if (res && res.ok) {
+        if (limpiar) {
+          state.extrasCompra = {};
+          state.libresCompra = [];
+          state.checkedIds = {};
+          saveExtras();
+          saveLibres();
+          saveChecked();
+        }
+        closeModal();
+        showToast("Compra guardada en Historial");
+        await loadAllData();
+      } else {
+        showToast("No se pudo guardar (revisa Apps Script)");
+      }
+    }
+
+    function openHistorialComprasModal() {
+      const sorted = [...state.historialCompras].reverse();
+      const rowsHtml = sorted.map(h => {
+        const est = Number(h.estimado) || 0;
+        const real = h.ticket_real !== "" && h.ticket_real !== null && h.ticket_real !== undefined ? Number(h.ticket_real) : null;
+        const desv = real !== null ? (real - est) : null;
+        const desvHtml = desv !== null
+          ? `<span class="text-[10px] font-bold ${desv > 0.01 ? 'text-red-600' : (desv < -0.01 ? 'text-emerald-600' : 'text-zinc-500')}">${desv > 0 ? '+' : ''}${formatEur(desv)}</span>`
+          : "";
+
+        return `
+          <div class="p-3 rounded-2xl border border-zinc-200/80 bg-white space-y-2">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-zinc-900">${escHtml(h.supermercado || "Varios")} · ${escHtml(h.fecha || "")}</p>
+                <p class="text-[11px] text-zinc-500">
+                  Est: <b>${formatEur(est)}</b>${real !== null ? ` · Real: <b>${formatEur(real)}</b> ` : ""}${desvHtml}
+                </p>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" onclick="repetirCompraHistorial('${escAttr(h.id)}')" class="px-2.5 py-1.5 rounded-xl bg-zinc-900 text-white text-[11px] font-semibold">Repetir</button>
+                <button type="button" onclick="borrarHistorialCompra('${escAttr(h.id)}')" class="save-lock w-7 h-7 rounded-xl text-zinc-400 hover:bg-red-50 hover:text-red-500 text-xs">✕</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      openModal(`
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-bold">Historial de compras</h2>
+            <button onclick="closeModal()" class="text-zinc-400 text-sm">Cerrar</button>
+          </div>
+          <div class="space-y-2 max-h-[60vh] overflow-y-auto pr-0.5">
+            ${rowsHtml || '<p class="text-xs text-zinc-400 text-center py-8">Todavía no has guardado ningún ticket.</p>'}
+          </div>
+        </div>
+      `);
+    }
+
+    function repetirCompraHistorial(id) {
+      const h = state.historialCompras.find(x => String(x.id) === String(id));
+      if (!h) return;
+      const snap = safeJsonParse(h.items_json, {});
+      if (snap.extrasCompra && typeof snap.extrasCompra === "object") {
+        Object.entries(snap.extrasCompra).forEach(([ingId, supObj]) => {
+          if (!state.extrasCompra[ingId] || typeof state.extrasCompra[ingId] !== "object") {
+            state.extrasCompra[ingId] = {};
+          }
+          if (typeof supObj === "object") {
+            Object.entries(supObj).forEach(([sup, qty]) => {
+              state.extrasCompra[ingId][sup] = (Number(state.extrasCompra[ingId][sup]) || 0) + (Number(qty) || 0);
+            });
+          }
+        });
+      }
+      if (Array.isArray(snap.libresCompra)) {
+        snap.libresCompra.forEach(l => {
+          const ex = state.libresCompra.find(x => x.nombre.toLowerCase() === String(l.nombre || "").toLowerCase());
+          if (ex) ex.qty += Number(l.qty) || 1;
+          else state.libresCompra.push({ id: "lib_" + Date.now() + Math.floor(Math.random() * 999), nombre: l.nombre, qty: Number(l.qty) || 1 });
+        });
+      }
+      saveExtras();
+      saveLibres();
+      closeModal();
+      renderCompra();
+      renderPrecios();
+      showToast("Productos añadidos desde historial");
+    }
+
+    async function borrarHistorialCompra(id) {
+      if (!confirm("¿Eliminar este registro del historial?")) return;
+      const res = await apiPost({ action: "delete_historial_compra", id });
+      if (res && res.ok) {
+        await loadAllData();
+        openHistorialComprasModal();
+      }
+    }
+
     async function toggleSuperMode(activar) {
       state.superMode = activar;
       const overlay = document.getElementById("superModeOverlay");
@@ -1413,14 +1784,14 @@
     function removeMenuIngFromCompra(event, ingId) {
       event.stopPropagation();
       state.ocultosMenu[ingId] = true;
-      localStorage.setItem("pickle_ocultos_menu", JSON.stringify(state.ocultosMenu));
+      saveOcultos();
       renderCompra();
       showToast("Movido a «Ya lo tengo»", () => restoreMenuIng(ingId));
     }
 
     function restoreMenuIng(ingId) {
       delete state.ocultosMenu[ingId];
-      localStorage.setItem("pickle_ocultos_menu", JSON.stringify(state.ocultosMenu));
+      saveOcultos();
       renderCompra();
       showToast("Devuelto a la lista");
     }
@@ -1434,7 +1805,7 @@
         if (!Object.keys(state.extrasCompra[ingId]).length) delete state.extrasCompra[ingId];
       }
       delete state.checkedIds[key];
-      localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds));
+      saveChecked();
       saveExtras();
       renderCompra();
       renderPrecios();
@@ -1539,7 +1910,7 @@
         Object.entries(grupos).forEach(([sup, arr]) => {
           if (!arr.length) return;
           const sub = arr.reduce((acc, x) => acc + x.assignedPrice * x.envases, 0);
-          texto += `\n*${sup}*${sub > 0 ? ` (${formatEur(sub)})` : ""}\n`;
+          texto += `\n*${sup}*${sub > 0 ? ` (${formatEurNonZero(sub)})` : ""}\n`;
           arr.forEach(x => {
             const nota = state.notasCompra[x.key] ? ` (${state.notasCompra[x.key]})` : "";
             texto += `- ${x.nombre} x${x.envases}${nota}\n`;
@@ -1648,7 +2019,7 @@
       const existente = state.libresCompra.find(x => x.nombre.toLowerCase() === clean.toLowerCase());
       if (existente) existente.qty += 1;
       else state.libresCompra.push({ id: "lib_" + Date.now(), nombre: clean, qty: 1 });
-      localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
+      saveLibres();
       const input = document.getElementById("searchAddCompra");
       if (input) input.value = "";
       renderCompra();
@@ -1665,7 +2036,7 @@
         removeLibre(event, id);
       } else {
         state.libresCompra[idx].qty = next;
-        localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
+        saveLibres();
         renderCompra();
       }
     }
@@ -1674,14 +2045,14 @@
       event.stopPropagation();
       const backup = state.libresCompra.find(x => x.id === id);
       delete state.checkedIds[id];
-      localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds));
+      saveChecked();
       state.libresCompra = state.libresCompra.filter(x => x.id !== id);
-      localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
+      saveLibres();
       renderCompra();
       if (backup) {
         showToast("Artículo quitado", () => {
           state.libresCompra.push(backup);
-          localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
+          saveLibres();
           renderCompra();
         });
       }
@@ -1807,7 +2178,7 @@
               : (isBest ? 'border-emerald-500 bg-emerald-50/70' : 'border-zinc-200/80 bg-[#fcf8f5] hover:border-zinc-400')
           }">
             <span class="text-[11px] block ${isFocused ? 'text-zinc-300' : 'text-zinc-500'}">${s.name}</span>
-            <span class="text-sm font-bold ${isFocused ? 'text-white' : (isBest ? 'text-emerald-700' : 'text-zinc-900')}">${formatEur(s.total)}</span>
+            <span class="text-sm font-bold ${isFocused ? 'text-white' : (isBest ? 'text-emerald-700' : 'text-zinc-900')}">${formatEurNonZero(s.total)}</span>
           </button>
         `;
       }).join("");
@@ -1819,7 +2190,6 @@
           : "Respeta el supermercado que hayas elegido manualmente";
       }
 
-      // Barra de presupuesto en Compra (#7)
       const activeTotal = state.compraMode === "optimo"
         ? totOptimo
         : (state.focusSuper === "Mercadona" ? totMerc : state.focusSuper === "Alcampo" ? totAlca : state.focusSuper === "Ahorramás" ? totAhor : (minTotal > 0 ? minTotal : 0));
@@ -1931,7 +2301,7 @@
 
     function toggleCheckItem(key) {
       state.checkedIds[key] = !state.checkedIds[key];
-      localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds));
+      saveChecked();
       renderCompra();
     }
 
@@ -1939,7 +2309,6 @@
       const checkedCount = Object.values(state.checkedIds).filter(Boolean).length;
       if (!checkedCount) return;
       state.libresCompra = state.libresCompra.filter(l => !state.checkedIds[l.id]);
-      localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
       Object.keys(state.checkedIds).forEach(k => {
         if (state.checkedIds[k] && k.includes("__") && !k.startsWith("menu__")) {
           const [ingId, sup] = k.split("__");
@@ -1949,9 +2318,10 @@
           }
         }
       });
-      saveExtras();
       state.checkedIds = {};
-      localStorage.setItem("pickle_checked", "{}");
+      localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
+      localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra));
+      saveChecked();
       renderCompra();
       renderPrecios();
       showToast("Tachados limpiados");
@@ -1963,10 +2333,10 @@
       state.libresCompra = [];
       state.checkedIds = {};
       state.ocultosMenu = {};
-      saveExtras();
+      localStorage.setItem("pickle_extras_compra", "{}");
       localStorage.setItem("pickle_libres_compra", "[]");
       localStorage.setItem("pickle_checked", "{}");
-      localStorage.setItem("pickle_ocultos_menu", "{}");
+      saveOcultos();
       renderCompra();
       renderPrecios();
       showToast("Cesta vaciada");
@@ -2048,8 +2418,8 @@
             ${qtyHere > 0 ? `<span class="absolute top-1.5 right-1.5 min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center rounded-full bg-zinc-900 text-white text-[9px] font-bold">${qtyHere}</span>` : ""}
             ${imgUrl ? `<img src="${imgUrl}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-10 h-10 object-contain mb-1 rounded-lg">` : ''}
             <span class="text-[10px] font-medium ${esGanador ? 'text-emerald-700' : 'text-zinc-400'}">${label}</span>
-            <span class="text-xs font-bold text-zinc-900 mt-0.5">${formatEur(pack)}</span>
-            <span class="text-[10px] text-zinc-500">${formatEur(ref) !== "-" ? `${formatEur(ref)}/kg·L` : '—'}</span>
+            <span class="text-xs font-bold text-zinc-900 mt-0.5">${formatEurNonZero(pack)}</span>
+            <span class="text-[10px] text-zinc-500">${formatEurNonZero(ref) !== "-" ? `${formatEurNonZero(ref)}/kg·L` : '—'}</span>
             ${formato ? `<span class="mt-1 px-1.5 py-0.5 rounded-md bg-white/90 border border-zinc-200/70 text-[9px] font-medium text-zinc-600">${formato}</span>` : ''}
           </button>
         `;
@@ -2085,7 +2455,7 @@
                 <div class="min-w-0 flex-1">
                   <p class="text-xs font-bold text-zinc-900 truncate">${escHtml(ing.nombre)}</p>
                   <p class="text-[10px] text-zinc-500 truncate">
-                    ${p && packBest ? `<b class="text-emerald-700">${ganador}</b> · ${formatEur(packBest.val)} · ${formatEur(p.mejor_precio_kg_l)}/kg·L` : 'Sin datos'}
+                    ${p && packBest ? `<b class="text-emerald-700">${ganador}</b> · ${formatEur(packBest.val)} · ${formatEurNonZero(p.mejor_precio_kg_l)}/kg·L` : 'Sin datos'}
                   </p>
                 </div>
               </div>
@@ -2154,7 +2524,6 @@
       const effPack = basePack > 0 ? basePack * factor : 0;
       const effRef = baseRef > 0 ? baseRef * factor : 0;
 
-      // Comparativa con el mejor rival en €/kg·L
       const otrosRefs = SUPERS.filter(s => s !== superName).map(s => ({ sup: s, val: toNum(map[s].ref) })).filter(x => x.val > 0);
       otrosRefs.sort((a, b) => a.val - b.val);
       const mejorRival = otrosRefs[0] || null;
@@ -2202,11 +2571,11 @@
           <div class="grid grid-cols-3 gap-2 text-center">
             <div class="p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200/70">
               <span class="text-[10px] text-zinc-400 block">${promo === 'none' ? 'Caja' : 'Caja real'}</span>
-              <span class="text-sm font-bold text-zinc-900">${formatEur(effPack)}</span>
+              <span class="text-sm font-bold text-zinc-900">${formatEurNonZero(effPack)}</span>
             </div>
             <div class="p-3 rounded-2xl border ${esGanador || (promo !== 'none' && mejorRival && effRef < mejorRival.val) ? 'bg-emerald-50/70 border-emerald-400/80' : 'bg-[#fcf8f5] border-zinc-200/70'}">
               <span class="text-[10px] text-zinc-500 block">€/kg·L</span>
-              <span class="text-sm font-bold text-zinc-900">${formatEur(effRef)}</span>
+              <span class="text-sm font-bold text-zinc-900">${formatEurNonZero(effRef)}</span>
             </div>
             <div class="p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200/70">
               <span class="text-[10px] text-zinc-400 block">Formato</span>
@@ -2214,7 +2583,6 @@
             </div>
           </div>
 
-          <!-- Calculadora de ofertas (#14) -->
           <div class="space-y-1.5">
             <span class="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block">Simular oferta en tienda</span>
             <div class="grid grid-cols-4 gap-1.5">
@@ -2271,8 +2639,8 @@
                     <p class="text-xs font-medium text-zinc-900 line-clamp-2">${escHtml(c.titulo_producto)}</p>
                     <div class="flex flex-wrap items-center gap-1.5 mt-1">
                       ${fmt ? `<span class="px-1.5 py-0.5 rounded-md bg-[#fcf8f5] border border-zinc-200/80 text-[10px] font-semibold text-zinc-700">${fmt}</span>` : ''}
-                      <span class="text-[11px] text-zinc-500">Caja: <b>${formatEur(c.precio_pack)}</b></span>
-                      <span class="text-[11px] text-zinc-500">· Ref: <b>${formatEur(c.precio_kg_l)}</b>/kg·L</span>
+                      <span class="text-[11px] text-zinc-500">Caja: <b>${formatEurNonZero(c.precio_pack)}</b></span>
+                      <span class="text-[11px] text-zinc-500">· Ref: <b>${formatEurNonZero(c.precio_kg_l)}</b>/kg·L</span>
                     </div>
                   </div>
                   <span class="text-xs font-semibold text-zinc-900 shrink-0">Elegir</span>
