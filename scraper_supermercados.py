@@ -16,6 +16,7 @@ from bs4 import BeautifulSoup
 SHEET_NAME = "Pickle_Precios_DB"
 CODIGO_POSTAL_MERCADONA = "28038"
 TOP_N_CANDIDATOS = 6
+TARGET_ING_ID = os.environ.get("TARGET_ING_ID", "").strip()
 
 SINONIMOS = {
     "serrano": ["serrano", "curado"],
@@ -46,11 +47,17 @@ def conectar_google_sheets():
     return client.open(SHEET_NAME)
 
 
-def obtener_o_crear_pestana(sheet, nombre_pestana, filas=1500, cols=15):
+def obtener_o_crear_pestana(sheet, nombre_pestana, filas=1500, cols=15, headers=None):
     try:
-        return sheet.worksheet(nombre_pestana)
+        ws = sheet.worksheet(nombre_pestana)
+        if headers and len(ws.get_all_values()) == 0:
+            ws.append_row(headers)
+        return ws
     except gspread.WorksheetNotFound:
-        return sheet.add_worksheet(title=nombre_pestana, rows=str(filas), cols=str(cols))
+        ws = sheet.add_worksheet(title=nombre_pestana, rows=str(filas), cols=str(cols))
+        if headers:
+            ws.append_row(headers)
+        return ws
 
 
 def normalizar_texto(texto):
@@ -64,13 +71,11 @@ def normalizar_texto(texto):
 def limpiar_numero_pack(texto):
     if not texto:
         return None
-    # 1) Eliminar precios por unidad (ej: "19,25 €/kg", "1,03 €/L", "0,50 €/100g")
     limpio = re.sub(
         r"\d+[.,]\d{1,2}\s*€?\s*/\s*(kg|kilo|l|litro|ud|unidad|100\s*g|100\s*ml)",
         " ",
         str(texto).lower(),
     )
-    # 2) Ahora sí, buscar el precio real de caja con símbolo €
     matches = re.findall(r"(\d+[.,]\d{1,2})\s*€", limpio)
     if matches:
         return float(matches[-1].replace(",", "."))
@@ -100,11 +105,9 @@ def extraer_precio_referencia_texto(texto):
 
 
 def calcular_ref_desde_titulo(titulo, precio_pack):
-    """Calcula el precio real por kg o L a partir del peso/volumen escrito en el título."""
     if not titulo or not precio_pack:
         return None, ""
     t = str(titulo).lower()
-    # Packs tipo "3 x 200 g" o "6x1l"
     m_pack = re.search(r"(\d+)\s*[x×]\s*(\d+[.,]?\d*)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml)\b", t)
     if m_pack:
         cant = float(m_pack.group(1)) * float(m_pack.group(2).replace(",", "."))
@@ -131,7 +134,6 @@ def calcular_ref_desde_titulo(titulo, precio_pack):
 
 
 def formatear_tamano_mercadona(pi):
-    """Devuelve texto corto de formato/peso (ej. '200 g', '1 L') desde price_instructions."""
     unit_size = pi.get("unit_size")
     size_format = str(pi.get("size_format", "")).strip()
     if not unit_size:
@@ -146,6 +148,37 @@ def formatear_tamano_mercadona(pi):
         return f"{num_str} {size_format}".strip()
     except Exception:
         return f"{unit_size} {size_format}".strip()
+
+
+def extraer_formato_corto(titulo):
+    if not titulo:
+        return ""
+    t = str(titulo)
+    m_pack = re.search(r"(\d+)\s*[x×]\s*(\d+[.,]?\d*)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml|ud|uds)\b", t, re.I)
+    if m_pack:
+        return f"{m_pack.group(1)}x{m_pack.group(2).replace('.', ',')} {m_pack.group(3)}"
+    m = re.search(r"(\d+[.,]?\d*)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml|uds?|unidades?)\b", t, re.I)
+    if m:
+        return f"{m.group(1).replace('.', ',')} {m.group(2)}"
+    return ""
+
+
+def reintentar_con_backoff(fn, intentos=2, espera_base=2.5, etiqueta=""):
+    """Ejecuta una función con reintentos y espera exponencial."""
+    ultimo_error = None
+    for intento in range(1, intentos + 1):
+        try:
+            res = fn()
+            if res:
+                return res, ""
+            ultimo_error = "Sin resultados"
+        except Exception as e:
+            ultimo_error = str(e)
+        if intento < intentos:
+            pausa = espera_base * intento + random.uniform(0.4, 1.2)
+            print(f"   ↻ Reintento {intento}/{intentos - 1} en {etiqueta} (esperando {pausa:.1f}s)...")
+            time.sleep(pausa)
+    return None, ultimo_error or "Error desconocido"
 
 
 # ================= MERCADONA =================
@@ -229,7 +262,6 @@ def parsear_producto_mercadona(data):
 
     titulo = str(data.get("display_name", "")).strip()
     formato = formatear_tamano_mercadona(pi)
-    # Añade el tamaño al título si no viene ya incluido (para verlo en la App)
     if formato and not re.search(r"\b\d+[.,]?\d*\s*(kg|g|gr|l|ml|ud|uds)\b", titulo.lower()):
         titulo = f"{titulo} {formato}"
 
@@ -256,12 +288,9 @@ def obtener_mercadona_por_id(producto_id):
         return None
     url = f"https://tienda.mercadona.es/api/products/{str(producto_id).strip()}/?lang=es&wh={CODIGO_POSTAL_MERCADONA}"
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-    try:
-        res = requests.get(url, headers=headers, timeout=10)
-        if res.status_code == 200:
-            return parsear_producto_mercadona(res.json())
-    except Exception as e:
-        print(f"⚠️ Error Mercadona ID ({producto_id}): {e}")
+    res = requests.get(url, headers=headers, timeout=10)
+    if res.status_code == 200:
+        return parsear_producto_mercadona(res.json())
     return None
 
 
@@ -375,78 +404,73 @@ def extraer_ficha_html(html, url_actual):
 
 
 def buscar_top_alcampo(page, termino, reintento=False):
-    """Extrae los Top 6 directamente de la parrilla de búsqueda de Alcampo."""
     candidatos = []
+    search_url = f"https://www.compraonline.alcampo.es/search?q={quote_plus(termino)}"
+    page.goto(search_url, wait_until="domcontentloaded", timeout=30000)
+    aceptar_cookies_si_existen(page)
+
     try:
-        search_url = f"https://www.compraonline.alcampo.es/search?q={quote_plus(termino)}"
-        page.goto(search_url, wait_until="domcontentloaded", timeout=30000)
-        aceptar_cookies_si_existen(page)
+        page.wait_for_selector("a[href*='/products/']", timeout=12000)
+    except Exception:
+        page.wait_for_timeout(4000)
 
-        try:
-            page.wait_for_selector("a[href*='/products/']", timeout=12000)
-        except Exception:
-            page.wait_for_timeout(4000)
+    page.evaluate("window.scrollBy(0, 700)")
+    page.wait_for_timeout(1500)
 
-        page.evaluate("window.scrollBy(0, 700)")
-        page.wait_for_timeout(1500)
+    soup = BeautifulSoup(page.content(), "html.parser")
+    urls_vistas = set()
 
-        soup = BeautifulSoup(page.content(), "html.parser")
-        urls_vistas = set()
+    for a in soup.select("a[href*='/products/']"):
+        href = a.get("href", "")
+        if not href:
+            continue
+        full_url = href if href.startswith("http") else f"https://www.compraonline.alcampo.es{href}"
+        full_url = full_url.split("?")[0]
+        if full_url in urls_vistas:
+            continue
 
-        for a in soup.select("a[href*='/products/']"):
-            href = a.get("href", "")
-            if not href:
-                continue
-            full_url = href if href.startswith("http") else f"https://www.compraonline.alcampo.es{href}"
-            full_url = full_url.split("?")[0]
-            if full_url in urls_vistas:
-                continue
-
-            card = a
-            for _ in range(5):
-                if card.parent and len(card.parent.get_text(strip=True)) < 500:
-                    card = card.parent
-                else:
-                    break
-
-            texto_card = card.get_text(" ", strip=True)
-            precio_pack = limpiar_numero_pack(texto_card)
-            if not precio_pack:
-                continue
-
-            titulo = a.get("aria-label") or a.get("title") or a.get_text(strip=True)
-            if not titulo or len(titulo) < 3:
-                h_el = card.select_one("h2, h3, [data-test*='title']")
-                titulo = h_el.get_text(strip=True) if h_el else termino
-
-            img_el = card.select_one("img")
-            imagen = ""
-            if img_el:
-                imagen = img_el.get("src") or img_el.get("data-src") or ""
-                if imagen.startswith("/"):
-                    imagen = "https://www.compraonline.alcampo.es" + imagen
-
-            precio_ref, unidad_ref = extraer_precio_referencia_texto(texto_card)
-            if precio_ref is None:
-                precio_ref, unidad_ref = calcular_ref_desde_titulo(titulo, precio_pack)
-
-            urls_vistas.add(full_url)
-            candidatos.append({
-                "titulo": titulo[:120],
-                "precio_pack": precio_pack,
-                "precio_ref": precio_ref,
-                "unidad_ref": unidad_ref,
-                "imagen": imagen,
-                "id_o_url": full_url,
-            })
-            if len(candidatos) >= TOP_N_CANDIDATOS:
+        card = a
+        for _ in range(5):
+            if card.parent and len(card.parent.get_text(strip=True)) < 500:
+                card = card.parent
+            else:
                 break
 
-        print(f"   → Alcampo encontró {len(candidatos)} opciones para '{termino}'")
-    except Exception as e:
-        print(f"⚠️ Error búsqueda Alcampo ({termino}): {e}")
+        texto_card = card.get_text(" ", strip=True)
+        precio_pack = limpiar_numero_pack(texto_card)
+        if not precio_pack:
+            continue
 
-    # Si no hay resultados, reintentar una sola vez con búsqueda más corta
+        titulo = a.get("aria-label") or a.get("title") or a.get_text(strip=True)
+        if not titulo or len(titulo) < 3:
+            h_el = card.select_one("h2, h3, [data-test*='title']")
+            titulo = h_el.get_text(strip=True) if h_el else termino
+
+        img_el = card.select_one("img")
+        imagen = ""
+        if img_el:
+            imagen = img_el.get("src") or img_el.get("data-src") or ""
+            if imagen.startswith("/"):
+                imagen = "https://www.compraonline.alcampo.es" + imagen
+
+        precio_ref, unidad_ref = extraer_precio_referencia_texto(texto_card)
+        if precio_ref is None:
+            precio_ref, unidad_ref = calcular_ref_desde_titulo(titulo, precio_pack)
+
+        urls_vistas.add(full_url)
+        candidatos.append({
+            "titulo": titulo[:120],
+            "precio_pack": precio_pack,
+            "precio_ref": precio_ref,
+            "unidad_ref": unidad_ref,
+            "imagen": imagen,
+            "id_o_url": full_url,
+        })
+        if len(candidatos) >= TOP_N_CANDIDATOS:
+            break
+
+    print(f"   → Alcampo encontró {len(candidatos)} opciones para '{termino}'")
+
     if not candidatos and not reintento:
         palabras = [p for p in normalizar_texto(termino).split() if len(p) > 2]
         if len(palabras) > 2:
@@ -459,60 +483,78 @@ def buscar_top_alcampo(page, termino, reintento=False):
 
 def buscar_top_ahorramas(page, termino):
     candidatos = []
-    try:
-        search_url = f"https://www.ahorramas.com/on/demandware.store/Sites-Ahorramas-Site/es/Search-Show?q={quote_plus(termino)}"
-        page.goto(search_url, wait_until="domcontentloaded", timeout=25000)
-        aceptar_cookies_si_existen(page)
-        page.wait_for_timeout(3000)
+    search_url = f"https://www.ahorramas.com/on/demandware.store/Sites-Ahorramas-Site/es/Search-Show?q={quote_plus(termino)}"
+    page.goto(search_url, wait_until="domcontentloaded", timeout=25000)
+    aceptar_cookies_si_existen(page)
+    page.wait_for_timeout(3000)
 
-        enlaces = page.query_selector_all(".product-tile .pdp-link a, .product-tile a[href$='.html']")
-        urls_vistas = []
-        for a in enlaces:
-            href = a.get_attribute("href") or ""
-            full = href if href.startswith("http") else f"https://www.ahorramas.com{href}"
-            full = full.split("?")[0]
-            if full not in urls_vistas:
-                urls_vistas.append(full)
-            if len(urls_vistas) >= TOP_N_CANDIDATOS:
-                break
+    enlaces = page.query_selector_all(".product-tile .pdp-link a, .product-tile a[href$='.html']")
+    urls_vistas = []
+    for a in enlaces:
+        href = a.get_attribute("href") or ""
+        full = href if href.startswith("http") else f"https://www.ahorramas.com{href}"
+        full = full.split("?")[0]
+        if full not in urls_vistas:
+            urls_vistas.append(full)
+        if len(urls_vistas) >= TOP_N_CANDIDATOS:
+            break
 
-        for u in urls_vistas:
-            page.goto(u, wait_until="domcontentloaded", timeout=25000)
-            page.wait_for_timeout(1500)
-            info = extraer_ficha_html(page.content(), u)
-            if info["precio_pack"] is not None:
-                candidatos.append(info)
-    except Exception as e:
-        print(f"⚠️ Error búsqueda Ahorramás ({termino}): {e}")
+    for u in urls_vistas:
+        page.goto(u, wait_until="domcontentloaded", timeout=25000)
+        page.wait_for_timeout(1500)
+        info = extraer_ficha_html(page.content(), u)
+        if info["precio_pack"] is not None:
+            candidatos.append(info)
     return candidatos
 
 
 def consultar_url_fija(page, url):
-    try:
-        page.goto(url.strip(), wait_until="domcontentloaded", timeout=25000)
-        aceptar_cookies_si_existen(page)
-        page.wait_for_timeout(2000)
-        return extraer_ficha_html(page.content(), url.strip())
-    except Exception as e:
-        print(f"⚠️ Error URL fija ({url}): {e}")
-        return None
+    page.goto(url.strip(), wait_until="domcontentloaded", timeout=25000)
+    aceptar_cookies_si_existen(page)
+    page.wait_for_timeout(2000)
+    return extraer_ficha_html(page.content(), url.strip())
 
 
 # ================= FLUJO PRINCIPAL =================
 
 def main():
-    print("🚀 Iniciando rastreo Top 6 (conservando candidatos previos por supermercado)...")
+    modo = f"INDIVIDUAL ({TARGET_ING_ID})" if TARGET_ING_ID else "COMPLETO"
+    print(f"🚀 Iniciando rastreo [{modo}] con histórico y logs...")
     sheet = conectar_google_sheets()
     ws_base = sheet.worksheet("Ingredientes_Base")
     ws_dest = sheet.worksheet("Precios_Actuales")
     ws_cand = obtener_o_crear_pestana(sheet, "Candidatos", filas=1500, cols=10)
+    ws_hist = obtener_o_crear_pestana(
+        sheet,
+        "Historial_Precios",
+        filas=5000,
+        cols=10,
+        headers=["fecha", "id_ingrediente", "supermercado", "precio_pack", "precio_kg_l", "formato"],
+    )
+    ws_logs = obtener_o_crear_pestana(
+        sheet,
+        "Logs_Scraper",
+        filas=1000,
+        cols=6,
+        headers=["fecha", "modo", "ingrediente", "supermercado", "estado", "detalle"],
+    )
 
     filas = ws_base.get_all_values()
     if len(filas) < 2:
         return
 
+    # Cargar filas previas por si es rastreo de 1 solo producto
+    dest_prev_rows = ws_dest.get_all_values()
+    dest_prev_map = {}
+    if len(dest_prev_rows) > 1:
+        for r in dest_prev_rows[1:]:
+            if r and r[0].strip():
+                dest_prev_map[r[0].strip()] = r
+
     resultados_actuales = []
     nuevos_candidatos = []
+    nuevas_filas_hist = []
+    nuevas_filas_logs = []
     rebuscados_claves = set()
     ahora = datetime.now().strftime("%Y-%m-%d %H:%M")
 
@@ -542,15 +584,29 @@ def main():
                 ing_id = f"ing_{idx-1:02d}"
                 ws_base.update_cell(idx, 1, ing_id)
 
+            # Si se pidió rastrear solo 1 producto, conservar el resto tal cual
+            if TARGET_ING_ID and ing_id.strip() != TARGET_ING_ID:
+                if ing_id.strip() in dest_prev_map:
+                    resultados_actuales.append(dest_prev_map[ing_id.strip()][:15])
+                continue
+
             print(f"🔍 Procesando: {nombre}...")
 
             # --- 1. MERCADONA ---
-            info_merc = None
             if merc_id.strip():
-                info_merc = obtener_mercadona_por_id(merc_id)
+                info_merc, err_merc = reintentar_con_backoff(
+                    lambda: obtener_mercadona_por_id(merc_id),
+                    intentos=2,
+                    etiqueta=f"Mercadona ID ({nombre})",
+                )
             else:
                 rebuscados_claves.add((ing_id, "Mercadona"))
-                top_merc = buscar_top_mercadona(nombre)
+                top_merc, err_merc = reintentar_con_backoff(
+                    lambda: buscar_top_mercadona(nombre),
+                    intentos=2,
+                    etiqueta=f"Mercadona búsqueda ({nombre})",
+                )
+                top_merc = top_merc or []
                 for rank, cand in enumerate(top_merc, start=1):
                     nuevos_candidatos.append([
                         ing_id, nombre, "Mercadona", rank,
@@ -560,17 +616,31 @@ def main():
                         cand["imagen"],
                         cand["id_o_url"],
                     ])
-                if top_merc:
-                    info_merc = top_merc[0]
+                info_merc = top_merc[0] if top_merc else None
+                if info_merc:
                     ws_base.update_cell(idx, 4, info_merc["id_o_url"])
 
+            nuevas_filas_logs.append([
+                ahora, modo, nombre, "Mercadona",
+                "OK" if info_merc and info_merc.get("precio_pack") else "VACÍO",
+                err_merc if not info_merc else info_merc.get("titulo", "")[:80],
+            ])
+
             # --- 2. ALCAMPO ---
-            info_alca = None
             if alca_url.strip().startswith("http"):
-                info_alca = consultar_url_fija(page, alca_url)
+                info_alca, err_alca = reintentar_con_backoff(
+                    lambda: consultar_url_fija(page, alca_url),
+                    intentos=2,
+                    etiqueta=f"Alcampo URL ({nombre})",
+                )
             else:
                 rebuscados_claves.add((ing_id, "Alcampo"))
-                top_alca = buscar_top_alcampo(page, nombre)
+                top_alca, err_alca = reintentar_con_backoff(
+                    lambda: buscar_top_alcampo(page, nombre),
+                    intentos=2,
+                    etiqueta=f"Alcampo búsqueda ({nombre})",
+                )
+                top_alca = top_alca or []
                 for rank, cand in enumerate(top_alca, start=1):
                     nuevos_candidatos.append([
                         ing_id, nombre, "Alcampo", rank,
@@ -580,17 +650,31 @@ def main():
                         cand["imagen"],
                         cand["id_o_url"],
                     ])
-                if top_alca:
-                    info_alca = top_alca[0]
+                info_alca = top_alca[0] if top_alca else None
+                if info_alca:
                     ws_base.update_cell(idx, 5, info_alca["id_o_url"])
 
+            nuevas_filas_logs.append([
+                ahora, modo, nombre, "Alcampo",
+                "OK" if info_alca and info_alca.get("precio_pack") else "VACÍO",
+                err_alca if not info_alca else info_alca.get("titulo", "")[:80],
+            ])
+
             # --- 3. AHORRAMÁS ---
-            info_ahor = None
             if ahor_url.strip().startswith("http"):
-                info_ahor = consultar_url_fija(page, ahor_url)
+                info_ahor, err_ahor = reintentar_con_backoff(
+                    lambda: consultar_url_fija(page, ahor_url),
+                    intentos=2,
+                    etiqueta=f"Ahorramás URL ({nombre})",
+                )
             else:
                 rebuscados_claves.add((ing_id, "Ahorramás"))
-                top_ahor = buscar_top_ahorramas(page, nombre)
+                top_ahor, err_ahor = reintentar_con_backoff(
+                    lambda: buscar_top_ahorramas(page, nombre),
+                    intentos=2,
+                    etiqueta=f"Ahorramás búsqueda ({nombre})",
+                )
+                top_ahor = top_ahor or []
                 for rank, cand in enumerate(top_ahor, start=1):
                     nuevos_candidatos.append([
                         ing_id, nombre, "Ahorramás", rank,
@@ -600,9 +684,15 @@ def main():
                         cand["imagen"],
                         cand["id_o_url"],
                     ])
-                if top_ahor:
-                    info_ahor = top_ahor[0]
+                info_ahor = top_ahor[0] if top_ahor else None
+                if info_ahor:
                     ws_base.update_cell(idx, 6, info_ahor["id_o_url"])
+
+            nuevas_filas_logs.append([
+                ahora, modo, nombre, "Ahorramás",
+                "OK" if info_ahor and info_ahor.get("precio_pack") else "VACÍO",
+                err_ahor if not info_ahor else info_ahor.get("titulo", "")[:80],
+            ])
 
             p_merc = info_merc["precio_pack"] if info_merc else None
             r_merc = info_merc["precio_ref"] if info_merc else None
@@ -618,6 +708,20 @@ def main():
             r_ahor = info_ahor["precio_ref"] if info_ahor else None
             t_ahor = info_ahor["titulo"] if info_ahor else "-"
             i_ahor = info_ahor["imagen"] if info_ahor else ""
+
+            # Guardar en histórico cada súper con precio válido (#9)
+            for sup_name, p_val, r_val, t_val in [
+                ("Mercadona", p_merc, r_merc, t_merc),
+                ("Alcampo", p_alca, r_alca, t_alca),
+                ("Ahorramás", p_ahor, r_ahor, t_ahor),
+            ]:
+                if isinstance(p_val, (int, float)) and p_val > 0:
+                    nuevas_filas_hist.append([
+                        ahora, ing_id, sup_name,
+                        p_val,
+                        r_val if isinstance(r_val, (int, float)) and r_val > 0 else "",
+                        extraer_formato_corto(t_val),
+                    ])
 
             refs_validas = {
                 k: v for k, v in {
@@ -658,7 +762,6 @@ def main():
     ]
     ws_dest.update(values=[enc_dest] + resultados_actuales, range_name="A1")
 
-    # Conservar candidatos antiguos de los (producto, supermercado) que no se han rebuscado
     if nuevos_candidatos:
         existentes = ws_cand.get_all_values()
         conservados = []
@@ -674,7 +777,13 @@ def main():
         ]
         ws_cand.update(values=[enc_cand] + conservados + nuevos_candidatos, range_name="A1")
 
-    print("✅ ¡Todo actualizado sin perder candidatos previos!")
+    if nuevas_filas_hist:
+        ws_hist.append_rows(nuevas_filas_hist, value_input_option="USER_ENTERED")
+
+    if nuevas_filas_logs:
+        ws_logs.append_rows(nuevas_filas_logs, value_input_option="USER_ENTERED")
+
+    print("✅ ¡Precios, candidatos, histórico y logs actualizados!")
 
 
 if __name__ == "__main__":
