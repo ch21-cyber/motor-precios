@@ -118,6 +118,27 @@ def limpiar_enlace_promo(url, base_url):
     return full
 
 
+def extraer_img_lazy(el, base_url=""):
+    if not el:
+        return ""
+    img = el.find("img")
+    if not img:
+        return ""
+    url = ""
+    for attr in ("data-src", "data-original", "src"):
+        val = str(img.get(attr) or "").strip()
+        if val and not val.startswith("data:image"):
+            url = val
+            break
+    if not url:
+        srcset = str(img.get("srcset") or "").strip()
+        if srcset:
+            url = srcset.split(",")[0].strip().split(" ")[0]
+    if url and url.startswith("/") and base_url:
+        url = f"{base_url.rstrip('/')}{url}"
+    return url
+
+
 def limpiar_numero_pack(texto):
     if not texto:
         return None
@@ -495,12 +516,7 @@ def buscar_top_alcampo(page, termino, reintento=False):
             h_el = card.select_one("h2, h3, [data-test*='title']")
             titulo = h_el.get_text(strip=True) if h_el else termino
 
-        img_el = card.select_one("img")
-        imagen = ""
-        if img_el:
-            imagen = img_el.get("src") or img_el.get("data-src") or ""
-            if imagen.startswith("/"):
-                imagen = "https://www.compraonline.alcampo.es" + imagen
+        imagen = extraer_img_lazy(card, "https://www.compraonline.alcampo.es")
 
         precio_ref, unidad_ref = extraer_precio_referencia_texto(texto_card)
         if precio_ref is None:
@@ -566,9 +582,11 @@ def consultar_url_fija(page, url):
 
 # ================= OFERTAS Y NOVEDADES REALES =================
 
-def extraer_vigencia_y_antes_despues(texto):
+def extraer_vigencia_y_antes_despues(texto, titulo=""):
     t = re.sub(r"\s+", " ", str(texto or "")).strip()
+    tit_low = str(titulo or "").lower()
 
+    # 1) Vigencia
     rango = re.search(
         r"(\d{1,2}/\d{1,2}(?:/\d{2,4})?)\s*(?:-|–|a|al)\s*(\d{1,2}/\d{1,2}(?:/\d{2,4})?)",
         t,
@@ -579,14 +597,21 @@ def extraer_vigencia_y_antes_despues(texto):
         if m_hasta:
             fecha_fin = m_hasta.group(1)
 
-    # Limpiar precios de referencia (€/kg, €/kilo, €/l...) ANTES de extraer pack/antes
-    t_sin_ref = re.sub(
-        r"\d+[.,]\d{1,2}\s*€?\s*/\s*(kg|kilo|l|litro|ud|unidad|100\s*g|100\s*ml)",
+    # 2) Quitar porcentajes de raza/pureza/cacao/grasa ANTES de detectar descuentos
+    t_sin_raza = re.sub(
+        r"\b\d{1,3}\s*%\s*(?:raza\s+ib[eé]ric[ao]|ib[eé]ric[ao]|duroc|cacao|algod[oó]n|natural|vacuno|cerdo|pollo)\b",
         " ",
         t,
         flags=re.I,
     )
-    # Quitar también cualquier precio tachado de €/kilo pegado antes del precio/kilo
+
+    # 3) Limpiar precios por kilo/litro antes de leer el precio de caja
+    t_sin_ref = re.sub(
+        r"\d+[.,]\d{1,2}\s*€?\s*/\s*(kg|kilo|l|litro|ud|unidad|100\s*g|100\s*ml)",
+        " ",
+        t_sin_raza,
+        flags=re.I,
+    )
     t_sin_ref = re.sub(
         r"\d+[.,]\d{1,2}\s*€\s+\d+[.,]\d{1,2}\s*€\s*/\s*(kg|kilo|l|litro)",
         " ",
@@ -596,35 +621,46 @@ def extraer_vigencia_y_antes_despues(texto):
 
     precios = [float(x.replace(",", ".")) for x in re.findall(r"(\d+[.,]\d{1,2})\s*€", t_sin_ref)]
     precio_actual = precios[-1] if precios else limpiar_numero_pack(t_sin_ref)
+
+    # 4) Porcentaje de descuento real (negativo o pegado a dto/descuento/2ª unidad)
+    m_pct = re.search(r"(-\d{1,2})\s*%|\b(\d{1,2})\s*%\s*(?:dto|descuento|en\s+la\s+2)", t_sin_raza, re.I)
+    pct_num = abs(int(m_pct.group(1) or m_pct.group(2))) if m_pct else None
+    pct = f"-{pct_num}%" if pct_num else ""
+
+    # 5) Precio original validado contra el %; si falta, se calcula desde el %
     precio_antes = None
-    if len(precios) >= 2:
-        candidato_antes = precios[0]
-        if precio_actual and candidato_antes > precio_actual and candidato_antes <= (precio_actual * 3):
-            precio_antes = candidato_antes
+    if len(precios) >= 2 and precio_actual:
+        cand = precios[0]
+        if cand > precio_actual and cand <= (precio_actual * 2.5):
+            if pct_num:
+                esperado = precio_actual / (1 - (pct_num / 100.0))
+                if abs(cand - esperado) <= max(0.35, esperado * 0.08):
+                    precio_antes = cand
+            else:
+                precio_antes = cand
+    if precio_antes is None and pct_num and precio_actual and 0 < pct_num < 90:
+        precio_antes = round(precio_actual / (1 - (pct_num / 100.0)), 2)
 
-    m_pct = re.search(r"(-?\d{1,2})\s*%", t)
-    pct = f"{m_pct.group(1)}%" if m_pct else ""
-    if not pct and precio_antes and precio_actual and precio_antes > precio_actual:
-        diff = round(precio_antes - precio_actual, 2)
-        pct = f"-{diff:.2f} €".replace(".", ",")
+    # 6) Clasificación real (sin falsos positivos de "50% raza ibérica")
+    ts_low = t_sin_raza.lower()
+    es_al_corte = "al corte" in tit_low or "al corte" in ts_low
 
-    t_low = t.lower()
-    if "fin de semana" in t_low or "finde" in t_low:
-        tipo = "Fin de semana"
-    elif "folleto" in t_low:
-        tipo = "Folleto"
-    elif "3x2" in t_low or "3×2" in t_low:
-        tipo = "3×2"
-    elif "2ª" in t_low or "segunda" in t_low or "50%" in t_low or "70%" in t_low:
+    if re.search(r"(2[ªa]\s*unidad|segunda\s+unidad)", ts_low):
         tipo = "Promo 2ª ud."
-    elif "bajada" in t_low or pct:
+    elif "3x2" in ts_low or "3×2" in ts_low:
+        tipo = "3×2"
+    elif "fin de semana" in ts_low or "finde" in ts_low:
+        tipo = "Fin de semana"
+    elif "folleto" in ts_low:
+        tipo = "Folleto"
+    elif "bajada" in ts_low or pct_num:
         tipo = "Bajada"
-    elif "novedad" in t_low or "nuevo" in t_low or "nueva" in t_low:
+    elif "novedad" in ts_low or "nuevo" in ts_low or "nueva" in ts_low:
         tipo = "Novedad"
     else:
         tipo = "Promo general"
 
-    return tipo, fecha_fin, precio_antes, precio_actual, pct
+    return tipo, fecha_fin, precio_antes, precio_actual, pct, es_al_corte
 
 
 def extraer_nombre_tile_ahorramas(tile):
@@ -643,7 +679,7 @@ def extraer_nombre_tile_ahorramas(tile):
 
 
 def actualizar_ofertas_y_novedades(sheet, page):
-    """Captura novedades reales de Mercadona, promos de Alcampo y ofertas con foto/enlace válido en Ahorramás."""
+    """Captura novedades reales de Mercadona, campañas/productos de Alcampo y ofertas reales en Ahorramás."""
     ws_of = obtener_o_crear_pestana(
         sheet,
         "Ofertas_Novedades",
@@ -734,8 +770,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 if not nombre:
                     continue
                 precio = limpiar_numero_pack(txt) or ""
-                img_el = card.find("img")
-                img = (img_el.get("src") or img_el.get("data-src") or "") if img_el else ""
+                img = extraer_img_lazy(card, "https://tienda.mercadona.es")
                 a_el = card.find("a", href=True)
                 enlace = limpiar_enlace_promo(a_el["href"] if a_el else "", "https://tienda.mercadona.es")
                 add_item("Mercadona", "Novedad", nombre, "Novedades Mercadona", "", enlace, precio, img)
@@ -744,7 +779,8 @@ def actualizar_ofertas_y_novedades(sheet, page):
         except Exception as e:
             print(f"⚠️ Error Playwright Mercadona novedades: {e}")
 
-    # 2) Alcampo: promos/ofertas (hasta MAX_PROMOS_POR_SUPER)
+    # 2) Alcampo: promos + seguimiento de hasta 3 campañas para extraer productos reales
+    campanas_alcampo = []
     try:
         page.goto("https://www.compraonline.alcampo.es/promotions", wait_until="domcontentloaded", timeout=25000)
         aceptar_cookies_si_existen(page)
@@ -757,12 +793,11 @@ def actualizar_ofertas_y_novedades(sheet, page):
             txt = re.sub(r"\s+", " ", card.get_text(" ", strip=True))
             if not re.search(r"(%|€|3x2|3×2|2ª|folleto|fin de semana|ahorra|dto)", txt, re.I):
                 continue
-            tipo, f_fin, p_antes, p_act, pct = extraer_vigencia_y_antes_despues(txt)
+            tipo, f_fin, p_antes, p_act, pct, _ = extraer_vigencia_y_antes_despues(txt)
             a_el = card.find("a", href=True)
             url_full = limpiar_enlace_promo(a_el["href"] if a_el else "", "https://www.compraonline.alcampo.es/promotions")
             es_producto = "/products/" in url_full and (p_act is not None)
-            img_el = card.find("img")
-            img = ((img_el.get("src") or img_el.get("data-src") or "") if (img_el and es_producto) else "")
+            img = extraer_img_lazy(card, "https://www.compraonline.alcampo.es") if es_producto else ""
             det_partes = [tipo]
             if pct:
                 det_partes.append(pct)
@@ -778,12 +813,52 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 p_act if es_producto else "",
                 img,
             )
+            if not es_producto and url_full.rstrip("/") != "https://www.compraonline.alcampo.es/promotions":
+                campanas_alcampo.append((url_full, tipo, pct, f_fin))
             if sum(1 for x in filas_nuevas if x[1] == "Alcampo") >= MAX_PROMOS_POR_SUPER:
                 break
     except Exception as e:
         print(f"⚠️ Error leyendo Ofertas Alcampo: {e}")
 
-    # 3) Ahorramás: solo productos con nombre real, foto válida y enlace limpio
+    for camp_url, camp_tipo, camp_pct, camp_fin in campanas_alcampo[:3]:
+        if sum(1 for x in filas_nuevas if x[1] == "Alcampo") >= MAX_PROMOS_POR_SUPER:
+            break
+        try:
+            page.goto(camp_url, wait_until="domcontentloaded", timeout=25000)
+            aceptar_cookies_si_existen(page)
+            page.wait_for_timeout(2200)
+            page.evaluate("window.scrollBy(0, 700)")
+            page.wait_for_timeout(1000)
+            soup_c = BeautifulSoup(page.content(), "html.parser")
+            count_camp = 0
+            for a in soup_c.select("a[href*='/products/']"):
+                href = a.get("href", "")
+                if not href:
+                    continue
+                prod_url = limpiar_enlace_promo(href, "https://www.compraonline.alcampo.es")
+                card = a
+                for _ in range(4):
+                    if card.parent and len(card.parent.get_text(strip=True)) < 500:
+                        card = card.parent
+                    else:
+                        break
+                txt_card = card.get_text(" ", strip=True)
+                p_pack = limpiar_numero_pack(txt_card)
+                if not p_pack:
+                    continue
+                titulo = a.get("aria-label") or a.get("title") or a.get_text(strip=True)
+                if not titulo or len(titulo) < 4:
+                    continue
+                img = extraer_img_lazy(card, "https://www.compraonline.alcampo.es")
+                det = f"{camp_tipo} {camp_pct}".strip()
+                add_item("Alcampo", camp_tipo, titulo, det, camp_fin, prod_url, p_pack, img)
+                count_camp += 1
+                if count_camp >= 15 or sum(1 for x in filas_nuevas if x[1] == "Alcampo") >= MAX_PROMOS_POR_SUPER:
+                    break
+        except Exception as e:
+            print(f"⚠️ Error leyendo campaña Alcampo ({camp_url}): {e}")
+
+    # 3) Ahorramás: solo productos con nombre real, foto válida (incl. lazy) y enlace limpio
     for url_ah in ("https://www.ahorramas.com/ofertas/", "https://www.ahorramas.com/folletos/", "https://www.ahorramas.com/"):
         try:
             page.goto(url_ah, wait_until="domcontentloaded", timeout=25000)
@@ -795,14 +870,13 @@ def actualizar_ofertas_y_novedades(sheet, page):
             soup = BeautifulSoup(page.content(), "html.parser")
             for tile in soup.select(".product-tile, .promo-tile, article, [class*='tile'], [class*='offer']"):
                 txt = re.sub(r"\s+", " ", tile.get_text(" ", strip=True))
-                if not re.search(r"(-\d+%|\d+\s*%|bajada de precio|3x2|3×2|2ª|ahorra|\d{1,2}/\d{1,2})", txt, re.I):
+                if not re.search(r"(-\d+%|\d+\s*%\s*(?:dto|descuento)|bajada de precio|3x2|3×2|2[ªa]\s*unidad|ahorra|\d{1,2}/\d{1,2})", txt, re.I):
                     continue
                 nombre_prod = extraer_nombre_tile_ahorramas(tile)
                 if not nombre_prod:
                     continue
-                tipo, f_fin, p_antes, p_act, pct = extraer_vigencia_y_antes_despues(txt)
-                img_el = tile.find("img")
-                img = (img_el.get("src") or img_el.get("data-src") or "") if img_el else ""
+                tipo, f_fin, p_antes, p_act, pct, es_al_corte = extraer_vigencia_y_antes_despues(txt, nombre_prod)
+                img = extraer_img_lazy(tile, "https://www.ahorramas.com")
                 a_el = tile.find("a", href=True)
                 url_full = limpiar_enlace_promo(a_el["href"] if a_el else "", "https://www.ahorramas.com")
                 det_partes = []
@@ -810,6 +884,8 @@ def actualizar_ofertas_y_novedades(sheet, page):
                     det_partes.append(pct)
                 if p_antes and p_act:
                     det_partes.append(f"Antes {p_antes:.2f} € → {p_act:.2f} €")
+                if es_al_corte:
+                    det_partes.append("Al corte (precio según peso)")
                 if not det_partes:
                     det_partes.append("Oferta Ahorramás")
                 add_item("Ahorramás", tipo, nombre_prod, " · ".join(det_partes), f_fin, url_full, p_act or "", img)
