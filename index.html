@@ -157,12 +157,11 @@
       <div id="recetasList" class="grid grid-cols-1 md:grid-cols-2 gap-2.5"></div>
     </section>
 
-    <!-- VISTA 3: COMPRA (MINIMALISTA Y DESPEJADA) -->
+    <!-- VISTA 3: COMPRA -->
     <section id="view-compra" class="hidden">
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div id="compraSidebar" class="lg:col-span-5 lg:sticky lg:top-20 space-y-2.5">
           <div class="glass rounded-3xl p-3.5 space-y-2.5">
-            <!-- Fila superior compacta: estado + acciones -->
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
                 <span class="text-xs font-bold text-zinc-900">Tu cesta</span>
@@ -178,10 +177,8 @@
               </div>
             </div>
 
-            <!-- 3 Totales -->
             <div id="superTotalsGrid" class="grid grid-cols-3 gap-1.5 text-center"></div>
 
-            <!-- Selector de modo compacto + ahorro inline -->
             <div class="flex items-center gap-2">
               <div class="flex-1 grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#fcf8f5] border border-zinc-200/70">
                 <button type="button" id="modeBtnTodo" onclick="setCompraMode('todo')" class="py-1.5 rounded-xl text-[11px] font-semibold transition bg-zinc-900 text-white">1 súper</button>
@@ -190,7 +187,6 @@
               <span id="compraAhorroChip" class="hidden shrink-0 px-2.5 py-2 rounded-2xl bg-emerald-50 border border-emerald-200/80 text-[11px] font-bold text-emerald-700">-0,00 €</span>
             </div>
 
-            <!-- Barra sutil de presupuesto (solo si hay tope fijado) -->
             <div id="compraBudgetBox" class="hidden pt-0.5 space-y-1">
               <div class="flex items-center justify-between text-[10px]">
                 <button type="button" onclick="openBudgetPrompt()" class="text-zinc-500 underline">Tope semanal</button>
@@ -202,7 +198,6 @@
             </div>
           </div>
 
-          <!-- Fila compacta: filtrar + añadir -->
           <div class="flex gap-2">
             <input id="searchCompra" type="text" oninput="renderCompra()" placeholder="Filtrar lista..." class="flex-1 min-w-0 glass rounded-2xl px-3.5 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
             <button type="button" onclick="openAddCompraModal()" class="shrink-0 px-4 py-2.5 rounded-2xl bg-zinc-900 text-white text-xs font-semibold active:scale-95 transition">+ Añadir</button>
@@ -237,7 +232,7 @@
       </div>
 
       <div id="preciosFilterChips" class="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar"></div>
-      <div id="preciosList" class="grid grid-cols-1 md:grid-cols-2 gap-2.5"></div>
+      <div id="preciosList" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
     </section>
 
   </main>
@@ -320,6 +315,8 @@
       menu: [],
       historialCompras: [],
       plantillasMenu: [],
+      historialPrecios: [],
+      logsScraper: [],
       checkedIds: JSON.parse(localStorage.getItem("pickle_checked") || "{}"),
       extrasCompra: JSON.parse(localStorage.getItem("pickle_extras_compra") || "{}"),
       libresCompra: JSON.parse(localStorage.getItem("pickle_libres_compra") || "[]"),
@@ -437,7 +434,9 @@
           recetas: state.recetas,
           menu: state.menu,
           historialCompras: state.historialCompras,
-          plantillasMenu: state.plantillasMenu
+          plantillasMenu: state.plantillasMenu,
+          historialPrecios: state.historialPrecios,
+          logsScraper: state.logsScraper
         }));
       } catch {}
     }
@@ -458,6 +457,8 @@
         state.menu = c.menu || [];
         state.historialCompras = c.historialCompras || [];
         state.plantillasMenu = c.plantillasMenu || [];
+        state.historialPrecios = c.historialPrecios || [];
+        state.logsScraper = c.logsScraper || [];
         normalizeExtrasCompra();
         renderAll();
         return true;
@@ -565,6 +566,9 @@
 
           <div class="pt-3 border-t border-zinc-200 space-y-2">
             <span class="text-xs font-semibold text-zinc-700 block">Mantenimiento y copia local</span>
+            <button type="button" onclick="openLogsScraperModal()" class="w-full py-2.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200 hover:border-zinc-400 text-zinc-800 text-xs font-semibold transition">
+              Ver últimos logs del scraper (${state.logsScraper.length})
+            </button>
             <button type="button" onclick="limpiarCandidatosViejos()" class="save-lock w-full py-2.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200 hover:border-zinc-400 text-zinc-800 text-xs font-semibold transition">
               Limpiar candidatos huérfanos en Google Sheets
             </button>
@@ -575,6 +579,34 @@
                 <input type="file" accept=".json,application/json" onchange="importBackup(event)" class="hidden">
               </label>
             </div>
+          </div>
+        </div>
+      `);
+    }
+
+    function openLogsScraperModal() {
+      const sorted = [...state.logsScraper].reverse();
+      const rows = sorted.map(l => {
+        const ok = String(l.estado || "").toUpperCase() === "OK";
+        return `
+          <div class="p-2.5 rounded-2xl border border-zinc-200/70 bg-white flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <p class="text-xs font-semibold text-zinc-900 truncate">${escHtml(l.ingrediente || "")} · ${escHtml(l.supermercado || "")}</p>
+              <p class="text-[10px] text-zinc-500 truncate">${escHtml(l.fecha || "")} · ${escHtml(l.detalle || "")}</p>
+            </div>
+            <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${ok ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">${escHtml(l.estado || "-")}</span>
+          </div>
+        `;
+      }).join("");
+
+      openModal(`
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-bold">Logs del scraper</h2>
+            <button onclick="closeModal()" class="text-zinc-400 text-sm">Cerrar</button>
+          </div>
+          <div class="space-y-1.5 max-h-[60vh] overflow-y-auto pr-0.5">
+            ${rows || '<p class="text-xs text-zinc-400 text-center py-6">Sin registros todavía. Ejecuta el scraper una vez.</p>'}
           </div>
         </div>
       `);
@@ -759,6 +791,8 @@
           state.menu = json.data.menu || [];
           state.historialCompras = json.data.historial_compras || [];
           state.plantillasMenu = json.data.plantillas_menu || [];
+          state.historialPrecios = json.data.historial_precios || [];
+          state.logsScraper = json.data.logs_scraper || [];
 
           const cs = json.data.compra_state;
           if (cs && typeof cs === "object" && Object.keys(cs).length > 0) {
@@ -860,6 +894,31 @@
       }
     }
 
+    async function lanzarScraperIndividual(ingId) {
+      const token = localStorage.getItem("pickle_gh_token") || "";
+      if (!token) {
+        openConfigModal();
+        return;
+      }
+      showToast("Lanzando rastreo individual...");
+      try {
+        const url = "https://api.github.com/repos/ch21-cyber/motor-precios/actions/workflows/actualizar_precios.yml/dispatches";
+        const res = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${token}`,
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ ref: "main", inputs: { ing_id: ingId } })
+        });
+        if (res.status === 204) showToast("⚡ Rastreo de 1 producto lanzado (~30-45 s)");
+        else showToast(`Error GitHub (${res.status})`);
+      } catch {
+        showToast("No se pudo conectar con GitHub");
+      }
+    }
+
     function safeJsonParse(str, fallback) {
       try { return typeof str === "string" ? JSON.parse(str) : (str || fallback); }
       catch { return fallback; }
@@ -921,6 +980,64 @@
 
     function getPrecioObj(ingId) {
       return state.precios.find(p => String(p.id) === String(ingId)) || null;
+    }
+
+    function getHistoricoProducto(ingId, superName) {
+      return state.historialPrecios
+        .filter(h => String(h.id_ingrediente) === String(ingId) && String(h.supermercado) === String(superName))
+        .map(h => ({
+          fecha: String(h.fecha || ""),
+          pack: toNum(h.precio_pack),
+          ref: toNum(h.precio_kg_l),
+          formato: String(h.formato || "").trim()
+        }))
+        .filter(h => h.pack > 0);
+    }
+
+    function getTendenciaInfo(ingId, superName) {
+      const hist = getHistoricoProducto(ingId, superName);
+      if (hist.length < 2) return null;
+      const actual = hist[hist.length - 1];
+      const prev = hist[hist.length - 2];
+      const diff = Number((actual.pack - prev.pack).toFixed(2));
+      const minHist = Math.min(...hist.map(x => x.pack));
+      const esMinimo = hist.length >= 2 && actual.pack <= minHist;
+
+      const parseNumFmt = f => {
+        const m = String(f || "").match(/(\d+[.,]?\d*)/);
+        return m ? Number(m[1].replace(",", ".")) : 0;
+      };
+      const fAct = parseNumFmt(actual.formato);
+      const fPrev = parseNumFmt(prev.formato);
+      const reduflacion = fAct > 0 && fPrev > 0 && fAct < fPrev && actual.pack >= prev.pack;
+
+      return { diff, esMinimo, reduflacion, prevFormato: prev.formato, actualFormato: actual.formato };
+    }
+
+    function buildSparklineSvg(ingId, superName) {
+      const hist = getHistoricoProducto(ingId, superName).slice(-12);
+      if (hist.length < 2) return "";
+      const vals = hist.map(h => h.pack);
+      const min = Math.min(...vals);
+      const max = Math.max(...vals);
+      const range = max - min || 1;
+      const w = 220, h = 44, pad = 4;
+      const pts = vals.map((v, i) => {
+        const x = pad + (i / (vals.length - 1)) * (w - pad * 2);
+        const y = h - pad - ((v - min) / range) * (h - pad * 2);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(" ");
+      return `
+        <div class="rounded-2xl bg-[#fcf8f5] border border-zinc-200/70 p-2.5 space-y-1">
+          <div class="flex justify-between text-[10px] text-zinc-500">
+            <span>Evolución (${hist.length} registros)</span>
+            <span>Mín: <b>${formatEur(min)}</b> · Máx: <b>${formatEur(max)}</b></span>
+          </div>
+          <svg viewBox="0 0 ${w} ${h}" class="w-full h-11 overflow-visible">
+            <polyline fill="none" stroke="#18181b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${pts}" />
+          </svg>
+        </div>
+      `;
     }
 
     function getPriceInSuper(p, sup) {
@@ -2403,6 +2520,10 @@
 
       const cardSuper = (ingId, label, imgUrl, pack, ref, formato, esGanador) => {
         const qtyHere = getExtraQtyBySuper(ingId, label);
+        const tend = getTendenciaInfo(ingId, label);
+        const arrow = tend && tend.diff !== 0
+          ? `<span class="text-[9px] font-bold ${tend.diff > 0 ? 'text-red-500' : 'text-emerald-600'}">${tend.diff > 0 ? '▲' : '▼'}</span>`
+          : "";
         return `
           <button type="button" onclick="openProductoZoom('${escAttr(ingId)}', '${escAttr(label)}')" class="relative w-full text-center rounded-2xl p-2 border flex flex-col items-center justify-between active:scale-95 transition cursor-pointer ${
             esGanador
@@ -2416,7 +2537,7 @@
                 : `<span class="text-zinc-300 text-base">🛒</span>`}
             </div>
             <span class="text-[10px] font-medium ${esGanador ? 'text-emerald-700' : 'text-zinc-500'}">${label}</span>
-            <span class="text-xs font-bold text-zinc-900 mt-0.5">${formatEurNonZero(pack)}</span>
+            <span class="text-xs font-bold text-zinc-900 mt-0.5 flex items-center gap-0.5">${formatEurNonZero(pack)} ${arrow}</span>
             <span class="text-[10px] text-zinc-500">${formatEurNonZero(ref) !== "-" ? `${formatEurNonZero(ref)}/kg·L` : '—'}</span>
             ${formato ? `<span class="mt-1 px-1.5 py-0.5 rounded-md bg-white/90 border border-zinc-200/70 text-[9px] font-medium text-zinc-600">${formato}</span>` : ''}
           </button>
@@ -2533,6 +2654,19 @@
             : `<span class="text-zinc-600">Sigue más barato ${mejorRival.sup} (${formatEur(mejorRival.val)}/kg·L)</span>`)
         : "";
 
+      const tInfo = getTendenciaInfo(ing.id, superName);
+      const badgesHist = [];
+      if (tInfo && tInfo.diff !== 0) {
+        badgesHist.push(`<span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${tInfo.diff > 0 ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700'}">${tInfo.diff > 0 ? '▲ +' : '▼ '}${formatEur(tInfo.diff)}</span>`);
+      }
+      if (tInfo && tInfo.esMinimo) {
+        badgesHist.push(`<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">Mínimo histórico</span>`);
+      }
+      if (tInfo && tInfo.reduflacion) {
+        badgesHist.push(`<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">Posible reduflación (${escHtml(tInfo.prevFormato)} → ${escHtml(tInfo.actualFormato)})</span>`);
+      }
+      const sparkHtml = buildSparklineSvg(ing.id, superName);
+
       const titulo = titulos[superName] || ing.nombre;
       const formato = extraerFormato(titulo);
       const esGanador = p.mas_barato_kg_l === superName;
@@ -2582,6 +2716,9 @@
               <span class="text-sm font-bold text-zinc-900">${formato || "—"}</span>
             </div>
           </div>
+
+          ${badgesHist.length ? `<div class="flex flex-wrap gap-1.5 justify-center">${badgesHist.join("")}</div>` : ""}
+          ${sparkHtml}
 
           <div class="space-y-1.5">
             <span class="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block">Simular oferta en tienda</span>
@@ -2673,6 +2810,10 @@
               <button onclick="guardarManual('${escAttr(ingId)}')" class="save-lock px-3 py-2 rounded-xl bg-zinc-900 text-white text-xs font-semibold shrink-0">Fijar</button>
             </div>
           </div>
+
+          <button type="button" onclick="closeModal(); lanzarScraperIndividual('${escAttr(ingId)}')" class="w-full py-2.5 rounded-2xl bg-zinc-900 text-white text-xs font-semibold active:scale-95 transition">
+            ⚡ Actualizar solo este producto ahora
+          </button>
 
           <button onclick="resetIngrediente('${escAttr(ingId)}')" class="save-lock w-full py-2.5 rounded-2xl border border-zinc-300 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition">
             🔄 Rebuscar Top 6 en los 3 supermercados
