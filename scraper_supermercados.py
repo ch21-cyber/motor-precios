@@ -692,7 +692,7 @@ def extraer_nombre_tile_ahorramas(tile):
 
 
 def actualizar_ofertas_y_novedades(sheet, page):
-    """Captura novedades reales de Mercadona, productos en promo de Alcampo y ofertas reales en Ahorramás."""
+    """Captura novedades y bajadas de Mercadona, promos de Alcampo y bajadas/ofertas en Ahorramás."""
     ws_of = obtener_o_crear_pestana(
         sheet,
         "Ofertas_Novedades",
@@ -708,7 +708,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
         t_clean = re.sub(r"\s+", " ", str(titulo or "")).strip()
         if es_texto_basura_promo(t_clean):
             return
-        key = (sup, normalizar_texto(t_clean)[:65])
+        key = (sup, tipo, normalizar_texto(t_clean)[:65])
         if key in vistas:
             return
         vistas.add(key)
@@ -726,54 +726,20 @@ def actualizar_ofertas_y_novedades(sheet, page):
             img_clean,
         ])
 
-    # 1) Mercadona: API de portada + vista real de novedades con Playwright (CP 28038)
-    try:
-        r = requests.get(
-            f"https://tienda.mercadona.es/api/home/?lang=es&wh={CODIGO_POSTAL_MERCADONA}",
-            headers={"User-Agent": "Mozilla/5.0"},
-            timeout=15,
-        )
-        if r.status_code == 200:
-            for sec in r.json().get("sections", []):
-                sec_title = str(sec.get("title", "")).strip()
-                sec_low = sec_title.lower()
-                if "novedad" not in sec_low and "bajad" not in sec_low and "nuevo" not in sec_low:
-                    continue
-                tipo = "Novedad" if "novedad" in sec_low or "nuevo" in sec_low else "Bajada"
-                for item in sec.get("content", {}).get("items", [])[:MAX_PROMOS_POR_SUPER]:
-                    nombre = str(item.get("display_name", "")).strip()
-                    if not nombre:
-                        continue
-                    pid = str(item.get("id", ""))
-                    pi = item.get("price_instructions", {})
-                    precio = pi.get("unit_price") or ""
-                    fmt = formatear_tamano_mercadona(pi)
-                    img = item.get("thumbnail", "")
-                    add_item(
-                        "Mercadona",
-                        tipo,
-                        nombre,
-                        f"{sec_title} · {fmt}".strip(" ·"),
-                        "",
-                        f"https://tienda.mercadona.es/product/{pid}/" if pid else "https://tienda.mercadona.es",
-                        precio,
-                        img,
-                    )
-    except Exception as e:
-        print(f"⚠️ Error API Mercadona novedades: {e}")
-
-    if sum(1 for x in filas_nuevas if x[1] == "Mercadona") == 0:
+    # 1) Mercadona: SIEMPRE Novedades y Bajadas de precio (CP 28038)
+    rutas_mercadona = [
+        ("https://tienda.mercadona.es/home/new-arrivals/?home_section_type=aut_carrousel", "Novedad", "Novedades Mercadona"),
+        ("https://tienda.mercadona.es/home/price-drops/?home_section_type=aut_carrousel", "Bajada", "Bajada de precio Mercadona"),
+    ]
+    for url_m, tipo_m, det_base in rutas_mercadona:
         try:
-            page.goto(
-                "https://tienda.mercadona.es/home/new-arrivals/?home_section_type=aut_carrousel",
-                wait_until="domcontentloaded",
-                timeout=25000,
-            )
-            page.wait_for_timeout(3000)
+            page.goto(url_m, wait_until="domcontentloaded", timeout=25000)
+            page.wait_for_timeout(2800)
             for _ in range(5):
                 page.evaluate("window.scrollBy(0, 800)")
-                page.wait_for_timeout(700)
+                page.wait_for_timeout(650)
             soup = BeautifulSoup(page.content(), "html.parser")
+            count_m = 0
             for card in soup.select("[data-test*='product'], .product-cell, article"):
                 txt = re.sub(r"\s+", " ", card.get_text(" ", strip=True))
                 if not txt or "€" not in txt:
@@ -782,17 +748,35 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 nombre = re.sub(r"\s+", " ", h_el.get_text(" ", strip=True)).strip() if h_el else ""
                 if not nombre:
                     continue
-                precio = limpiar_numero_pack(txt) or ""
+
+                if tipo_m == "Bajada":
+                    _, _, p_antes, p_act, pct, _ = extraer_vigencia_y_antes_despues(txt, nombre)
+                    precio = p_act or limpiar_numero_pack(txt) or ""
+                    partes = []
+                    if pct:
+                        partes.append(pct)
+                    elif p_antes and p_act and p_antes > p_act:
+                        pct_calc = round(((p_antes - p_act) / p_antes) * 100)
+                        if pct_calc > 0:
+                            partes.append(f"-{pct_calc}%")
+                    if p_antes and p_act and p_antes > p_act:
+                        partes.append(f"Antes {p_antes:.2f} € → {p_act:.2f} €")
+                    det = " · ".join(partes) if partes else det_base
+                else:
+                    precio = limpiar_numero_pack(txt) or ""
+                    det = det_base
+
                 img = extraer_img_lazy(card, "https://tienda.mercadona.es")
                 a_el = card.find("a", href=True)
                 enlace = limpiar_enlace_promo(a_el["href"] if a_el else "", "https://tienda.mercadona.es")
-                add_item("Mercadona", "Novedad", nombre, "Novedades Mercadona", "", enlace, precio, img)
-                if sum(1 for x in filas_nuevas if x[1] == "Mercadona") >= MAX_PROMOS_POR_SUPER:
+                add_item("Mercadona", tipo_m, nombre, det, "", enlace, precio, img)
+                count_m += 1
+                if count_m >= MAX_PROMOS_POR_SUPER:
                     break
         except Exception as e:
-            print(f"⚠️ Error Playwright Mercadona novedades: {e}")
+            print(f"⚠️ Error Playwright Mercadona ({tipo_m}): {e}")
 
-    # 2) Alcampo: productos reales con promo en /promotions
+    # 2) Alcampo: productos reales en /promotions (honesto cuando es Folleto sin precio tachado)
     try:
         page.goto(
             "https://www.compraonline.alcampo.es/promotions?source=header%20button",
@@ -844,6 +828,8 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 det_partes.append(pct)
             if p_antes and p_pack and p_antes > p_pack:
                 det_partes.append(f"Antes {p_antes:.2f} € → {p_pack:.2f} €")
+            elif tipo == "Folleto":
+                det_partes.append("Sin precio tachado en web")
 
             urls_vistas.add(prod_url)
             add_item("Alcampo", tipo, titulo, " · ".join(det_partes), f_fin, prod_url, p_pack, img)
@@ -852,7 +838,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
     except Exception as e:
         print(f"⚠️ Error leyendo Ofertas Alcampo: {e}")
 
-    # 3) Ahorramás: solo productos con nombre real, foto válida (incl. lazy) y enlace limpio
+    # 3) Ahorramás: cupo repartido por URL para no llenar todo solo con Bajadas
     for url_ah in ("https://www.ahorramas.com/ofertas/", "https://www.ahorramas.com/folletos/", "https://www.ahorramas.com/"):
         try:
             page.goto(url_ah, wait_until="domcontentloaded", timeout=25000)
@@ -862,9 +848,14 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 page.evaluate("window.scrollBy(0, 800)")
                 page.wait_for_timeout(700)
             soup = BeautifulSoup(page.content(), "html.parser")
+            count_url = 0
             for tile in soup.select(".product-tile, .promo-tile, article, [class*='tile'], [class*='offer']"):
                 txt = re.sub(r"\s+", " ", tile.get_text(" ", strip=True))
-                if not re.search(r"(-\d+%|\d+\s*%\s*(?:dto|descuento)|bajada de precio|3x2|3×2|2[ªa]\s*unidad|ahorra|\d{1,2}/\d{1,2})", txt, re.I):
+                if not re.search(
+                    r"(-\d+%|\d+\s*%\s*(?:dto|descuento)|bajada de precio|3x2|3×2|2x1|2×1|2[ªa]\s*unidad|segunda\s+unidad|ahorra|oferta|promo|\d{1,2}/\d{1,2})",
+                    txt,
+                    re.I,
+                ):
                     continue
                 nombre_prod = extraer_nombre_tile_ahorramas(tile)
                 if not nombre_prod:
@@ -876,14 +867,15 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 det_partes = []
                 if pct:
                     det_partes.append(pct)
-                if p_antes and p_act:
+                if p_antes and p_act and p_antes > p_act:
                     det_partes.append(f"Antes {p_antes:.2f} € → {p_act:.2f} €")
                 if es_al_corte:
                     det_partes.append("Al corte (precio según peso)")
                 if not det_partes:
                     det_partes.append("Oferta Ahorramás")
                 add_item("Ahorramás", tipo, nombre_prod, " · ".join(det_partes), f_fin, url_full, p_act or "", img)
-                if sum(1 for x in filas_nuevas if x[1] == "Ahorramás") >= MAX_PROMOS_POR_SUPER:
+                count_url += 1
+                if count_url >= 25 or sum(1 for x in filas_nuevas if x[1] == "Ahorramás") >= MAX_PROMOS_POR_SUPER:
                     break
         except Exception as e:
             print(f"⚠️ Error leyendo Ofertas Ahorramás ({url_ah}): {e}")
