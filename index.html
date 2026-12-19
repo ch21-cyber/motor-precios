@@ -32,11 +32,11 @@
   </style>
 </head>
 <body class="antialiased selection:bg-zinc-900 selection:text-white">
-  <header class="sticky top-0 z-30 bg-[#fcf8f5]/95 backdrop-blur-md border-b border-zinc-200/80 px-4 py-3">
+  <header class="sticky top-0 z-30 bg-[#fcf8f5]/95 backdrop-blur-md border-b border-zinc-200/80 px-3 sm:px-4 py-2.5 sm:py-3">
     <div class="max-w-5xl mx-auto flex items-center justify-between gap-2">
       <div class="min-w-0 flex-1">
-        <h1 id="pageTitle" class="text-xl font-bold tracking-tight text-zinc-900 truncate">Menú Semanal</h1>
-        <p id="syncStatus" class="text-xs text-zinc-500 truncate">Conectando con Google Sheets...</p>
+        <h1 id="pageTitle" class="text-base sm:text-xl font-bold tracking-tight text-zinc-900 leading-tight whitespace-nowrap">Menú</h1>
+        <p id="syncStatus" class="text-[11px] sm:text-xs text-zinc-500 truncate">Conectando con Google Sheets...</p>
       </div>
       <nav class="hidden md:flex items-center gap-1 p-1 rounded-2xl glass shrink-0">
         <button onclick="switchTab('menu')" id="desk-nav-menu" class="desk-tab desk-tab-active px-4 py-2 rounded-xl text-sm transition">Menú</button>
@@ -44,11 +44,11 @@
         <button onclick="switchTab('compra')" id="desk-nav-compra" class="desk-tab desk-tab-inactive px-4 py-2 rounded-xl text-sm transition flex items-center gap-1.5"><span>Compra</span><span id="deskBadgeCompra" class="hidden min-w-[20px] h-[20px] px-1.5 inline-flex items-center justify-center rounded-full bg-emerald-600 text-white text-xs font-bold leading-none">0</span></button>
         <button onclick="switchTab('precios')" id="desk-nav-precios" class="desk-tab desk-tab-inactive px-4 py-2 rounded-xl text-sm transition">Precios</button>
       </nav>
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button onclick="openOfertasModal()" title="Bajadas y ofertas" class="relative w-10 h-10 flex items-center justify-center rounded-2xl glass text-zinc-800 text-base active:scale-95 transition"><span>🏷️</span><span id="ofertasBadgeDot" class="hidden absolute top-2 right-2 w-2.5 h-2.5 rounded-full bg-emerald-500"></span></button>
-        <button onclick="loadAllData()" title="Sincronizar" class="w-10 h-10 flex items-center justify-center rounded-2xl glass text-zinc-800 active:scale-95 transition"><svg id="syncIcon" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg></button>
-        <button id="btnScraperHeader" onclick="lanzarScraperGithub()" title="Actualizar precios (GitHub Actions)" class="relative w-10 h-10 flex items-center justify-center rounded-2xl glass text-zinc-800 text-base active:scale-95 transition"><span>⚡</span><span id="scraperHealthDot" class="hidden absolute top-2 right-2 w-2.5 h-2.5 rounded-full bg-emerald-500"></span></button>
-        <button onclick="openMenuMasModal()" title="Más opciones y configuración" class="w-10 h-10 flex items-center justify-center rounded-2xl glass text-zinc-800 text-lg font-bold active:scale-95 transition">⋯</button>
+      <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <button onclick="openOfertasModal()" title="Bajadas y ofertas" class="relative w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-2xl glass text-zinc-800 text-sm sm:text-base active:scale-95 transition"><span>🏷️</span><span id="ofertasBadgeDot" class="hidden absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500"></span></button>
+        <button onclick="loadAllData()" title="Sincronizar" class="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-2xl glass text-zinc-800 active:scale-95 transition"><svg id="syncIcon" class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg></button>
+        <button id="btnScraperHeader" onclick="lanzarScraperGithub()" title="Actualizar precios (GitHub Actions)" class="relative w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-2xl glass text-zinc-800 text-sm sm:text-base active:scale-95 transition"><span>⚡</span><span id="scraperHealthDot" class="hidden absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500"></span></button>
+        <button onclick="openMenuMasModal()" title="Más opciones y configuración" class="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-2xl glass text-zinc-800 text-base sm:text-lg font-bold active:scale-95 transition">⋯</button>
       </div>
     </div>
   </header>
@@ -186,7 +186,7 @@
   </div>
 
   <script>
-    const APP_VERSION = "2.5.0";
+    const APP_VERSION = "2.6.0";
     const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
     const TURNOS = ["Comida", "Cena"];
     const SUPERS = ["Mercadona", "Alcampo", "Ahorramás"];
@@ -337,7 +337,18 @@
       if (oDot) oDot.classList.toggle("hidden", !(state.ofertasNovedades.length > 0 || bajadas.length > 0 || reduflaciones.length > 0));
     }
 
+    function updatePageTitle() {
+      const isMob = window.innerWidth < 640;
+      const el = document.getElementById("pageTitle");
+      if (!el) return;
+      el.textContent = isMob
+        ? { menu: "Menú", recetas: "Recetas", compra: "Compra", precios: "Precios" }[state.activeTab]
+        : { menu: "Menú Semanal", recetas: "Recetario", compra: "Lista de la Compra", precios: "Precios y Despensa" }[state.activeTab];
+    }
+
+    window.addEventListener("resize", updatePageTitle);
     window.addEventListener("DOMContentLoaded", () => {
+      updatePageTitle();
       applyCompraModeButtons();
       updateDensityButton();
       updateSoloPendientesBtn();
@@ -398,7 +409,7 @@
         `<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><div><h2 class="text-lg font-bold">¿Qué cocino hoy?</h2><p class="text-xs text-zinc-500">${nombresEnCasa.length} producto(s) marcados «En casa»</p></div><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`,
         `<div class="p-5 overflow-y-auto space-y-4">
           <div class="p-3.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200 space-y-2.5">
-            <p class="text-xs text-zinc-600">Marca los productos que tienes en casa desde la pestaña <b>Precios</b> (botón <b>En casa</b>). También puedes generar una receta nueva fuera:</p>
+            <p class="text-xs text-zinc-600">Marca los productos que tienes en casa desde la pestaña <b>Precios</b> (botón <b>Casa</b>). También puedes generar una receta nueva fuera:</p>
             <button type="button" onclick="copiarPromptRecetaIA()" class="w-full py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">📋 Copiar prompt para Gemini / ChatGPT</button>
           </div>
           <div class="space-y-2">${listHtml || '<p class="text-sm text-zinc-400 text-center py-6">Aún no tienes recetas guardadas.</p>'}</div>
@@ -437,7 +448,7 @@
       const tipoChips = tiposDisp.length > 2 ? `<div class="flex gap-2 overflow-x-auto pb-1 no-scrollbar">${tiposDisp.map(t => `<button type="button" onclick="openOfertasModal(null, '${escAttr(t)}')" class="shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border ${state.ofertaTipoFilter === t ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-700 border-zinc-200'}">${escHtml(t)}</button>`).join("")}</div>` : "";
 
       openModal(
-        `<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><div><h2 class="text-lg font-bold text-zinc-900">Bajadas y Ofertas</h2><p class="text-xs text-zinc-500">Solo rebajas verificadas y promos medibles</p></div><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`,
+        `<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><div><h2 class="text-lg font-bold text-zinc-900">Bajadas y Ofertas</h2><p class="text-xs text-zinc-500">Solo rebajas verificadas (sin peso/corte)</p></div><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`,
         `<div class="p-5 overflow-y-auto space-y-3.5">
           <div class="flex gap-2 flex-wrap">${superChips}</div>
           <input id="ofertaSearchInput" type="text" value="${escHtml(state.ofertaSearch)}" oninput="state.ofertaSearch = this.value; renderOfertasBody()" placeholder="Buscar en bajadas y promos..." class="w-full border border-zinc-200 bg-[#fcf8f5] rounded-2xl px-4 py-2.5 text-sm focus:outline-none focus:border-zinc-900">
@@ -627,7 +638,7 @@
     function calcularCosteReceta(r, racObj = null) { const f = racObj ? (racObj / (Number(r.raciones) || 2)) : 1; let t = 0; (r.ingredientes || []).forEach(it => { const info = getSuperPackInfo(getPrecioObj(it.ing_id)); if (info) t += info.val * (Number(it.cantidad) || 0) * f; }); return t; }
     function budgetBarColor(pct) { return pct > 100 ? "bg-red-500" : (pct >= 80 ? "bg-zinc-900" : "bg-emerald-600"); }
     function renderAll() { updateScraperHealthDot(); renderMenu(); renderRecetas(); renderCompra(); renderPrecios(); }
-    function switchTab(tab) { state.activeTab = tab; document.getElementById("pageTitle").textContent = { menu: "Menú Semanal", recetas: "Recetario", compra: "Lista de la Compra", precios: "Precios y Despensa" }[tab]; ["menu", "recetas", "compra", "precios"].forEach(t => { document.getElementById(`view-${t}`).classList.toggle("hidden", t !== tab); const m = document.getElementById(`nav-${t}`); if (m) { m.classList.toggle("tab-active", t === tab); m.classList.toggle("tab-inactive", t !== tab); } const d = document.getElementById(`desk-nav-${t}`); if (d) { d.classList.toggle("desk-tab-active", t === tab); d.classList.toggle("desk-tab-inactive", t !== tab); } }); window.scrollTo(0, 0); }
+    function switchTab(tab) { state.activeTab = tab; updatePageTitle(); ["menu", "recetas", "compra", "precios"].forEach(t => { document.getElementById(`view-${t}`).classList.toggle("hidden", t !== tab); const m = document.getElementById(`nav-${t}`); if (m) { m.classList.toggle("tab-active", t === tab); m.classList.toggle("tab-inactive", t !== tab); } const d = document.getElementById(`desk-nav-${t}`); if (d) { d.classList.toggle("desk-tab-active", t === tab); d.classList.toggle("desk-tab-inactive", t !== tab); } }); window.scrollTo(0, 0); }
     function updateCompraBadges(n) { ["mobBadgeCompra", "deskBadgeCompra"].forEach(id => { const el = document.getElementById(id); if (!el) return; if (n > 0) { el.textContent = n; el.classList.remove("hidden"); } else el.classList.add("hidden"); }); }
 
     function volcarMenuACesta() {
