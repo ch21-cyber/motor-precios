@@ -32,6 +32,10 @@
   </style>
 </head>
 <body class="antialiased selection:bg-zinc-900 selection:text-white">
+  <div id="offlineBanner" class="hidden sticky top-0 z-50 bg-red-50 border-b border-red-200 text-red-800 text-xs font-semibold text-center px-3 py-2">
+    Sin cobertura · Estás usando la copia local. Se sincronizará cuando vuelva internet.
+  </div>
+
   <header class="sticky top-0 z-30 bg-[#fcf8f5]/95 backdrop-blur-md border-b border-zinc-200/80 px-3 sm:px-4 py-2.5 sm:py-3">
     <div class="max-w-5xl mx-auto flex items-center justify-between gap-2">
       <div class="min-w-0 flex-1">
@@ -141,11 +145,28 @@
     </section>
   </main>
 
-  <div id="superModeOverlay" class="hidden fixed inset-0 z-40 bg-[#fcf8f5] overflow-y-auto px-4 pt-4 pb-24">
+  <div id="superModeOverlay" class="hidden fixed inset-0 z-40 bg-[#fcf8f5] overflow-y-auto px-4 pt-4 pb-28">
     <div class="max-w-2xl mx-auto space-y-4">
       <div class="flex items-center justify-between gap-2 sticky top-0 bg-[#fcf8f5]/95 backdrop-blur-md py-3 z-10 border-b border-zinc-200/80">
-        <div class="min-w-0"><h2 class="text-xl font-bold text-zinc-900">En el súper</h2><p id="superModeStatus" class="text-xs text-zinc-500">0/0 tachados</p></div>
-        <div class="flex items-center gap-2 shrink-0"><button type="button" onclick="clearCheckedItems()" class="px-3.5 py-2.5 rounded-xl bg-zinc-200/80 text-zinc-800 text-sm font-semibold">Limpiar</button><button type="button" onclick="toggleSuperMode(false)" class="px-4 py-2.5 rounded-xl bg-zinc-900 text-white text-sm font-semibold">Salir</button></div>
+        <div class="min-w-0">
+          <h2 class="text-xl font-bold text-zinc-900">En el súper</h2>
+          <p id="superModeStatus" class="text-xs text-zinc-500">0/0 tachados</p>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="btnSuperLock" onclick="toggleSuperLock()" title="Bloquear toques" class="w-10 h-10 rounded-xl bg-zinc-200/80 text-zinc-800 text-base font-semibold flex items-center justify-center">🔓</button>
+          <button type="button" onclick="clearCheckedItems()" class="px-3 py-2.5 rounded-xl bg-zinc-200/80 text-zinc-800 text-xs font-semibold">Limpiar</button>
+          <button type="button" onclick="toggleSuperMode(false)" class="px-3.5 py-2.5 rounded-xl bg-zinc-900 text-white text-xs font-semibold">Salir</button>
+        </div>
+      </div>
+      <div id="superModeCajaBar" class="glass rounded-2xl px-4 py-3 flex items-center justify-between gap-2 text-sm">
+        <div>
+          <span class="text-xs text-zinc-500 block">En el carro (tachado)</span>
+          <span id="superCajaTachado" class="text-lg font-bold text-emerald-700">0,00 €</span>
+        </div>
+        <div class="text-right">
+          <span class="text-xs text-zinc-500 block">Falta por coger</span>
+          <span id="superCajaPendiente" class="text-sm font-semibold text-zinc-800">0,00 €</span>
+        </div>
       </div>
       <div id="superModeList" class="space-y-3"></div>
     </div>
@@ -186,13 +207,17 @@
   </div>
 
   <script>
-    const APP_VERSION = "2.7.0";
+    const APP_VERSION = "2.8.0";
     const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
     const TURNOS = ["Comida", "Cena"];
     const SUPERS = ["Mercadona", "Alcampo", "Ahorramás"];
     const FILTROS_PRECIOS = ["Todos", "En casa", "Mercadona", "Alcampo", "Ahorramás", "En cesta", "Sin datos"];
-    const FILTROS_RECETAS_BASE = ["Todas", "Comida", "Cena", "Desayuno", "≤ 20 min"];
+    const FILTROS_RECETAS_BASE = ["Todas", "Favoritas", "Comida", "Cena", "Desayuno", "≤ 20 min"];
     const ORDEN_PASILLOS = ["Fruta y Verdura", "Carne y Pescado", "Lácteos y Huevos", "Congelados", "Despensa", "Limpieza y Hogar", "Otros"];
+    const EMOJI_PASILLO = {
+      "Fruta y Verdura": "🥦", "Carne y Pescado": "🥩", "Lácteos y Huevos": "🥚",
+      "Congelados": "🧊", "Despensa": "🥫", "Limpieza y Hogar": "🧼", "Otros": "🛍️"
+    };
 
     let state = {
       apiUrl: localStorage.getItem("pickle_api_url") || "", apiKey: localStorage.getItem("pickle_api_key") || "",
@@ -202,6 +227,7 @@
       extrasCompra: JSON.parse(localStorage.getItem("pickle_extras_compra") || "{}"),
       libresCompra: JSON.parse(localStorage.getItem("pickle_libres_compra") || "[]"),
       enCasa: JSON.parse(localStorage.getItem("pickle_en_casa") || "{}"),
+      favRecetas: JSON.parse(localStorage.getItem("pickle_fav_recetas") || "{}"),
       notasCompra: JSON.parse(localStorage.getItem("pickle_notas_compra") || "{}"),
       presupuestoObjetivo: Number(localStorage.getItem("pickle_budget_target")) || 0,
       compraMode: localStorage.getItem("pickle_compra_mode") || "todo",
@@ -209,13 +235,21 @@
       soloPendientes: localStorage.getItem("pickle_solo_pendientes") === "1",
       precioView: localStorage.getItem("pickle_precio_view") || "cards",
       precioFilter: "Todos", recetaFilter: "Todas", ofertaSuperFilter: "Todos", ofertaTipoFilter: "Todos", ofertaSearch: "", ofertaSort: "fecha",
-      activeTab: "menu", superMode: false, isSaving: false, zoomPromo: "none"
+      queCocinoFiltro: "todas",
+      activeTab: "menu", superMode: false, superLocked: false, isSaving: false, zoomPromo: "none"
     };
 
     let wakeLock = null, toastTimer = null, currentUndoFn = null, syncCompraTimer = null, dragSource = null;
     let cookState = { receta: null, pasos: [], idx: 0, baseSeconds: 1200, remainingSeconds: 1200, timerId: null };
 
     if ("serviceWorker" in navigator) { window.addEventListener("load", () => { navigator.serviceWorker.register("./sw.js").catch(() => {}); }); }
+
+    function updateOfflineBanner() {
+      const b = document.getElementById("offlineBanner");
+      if (b) b.classList.toggle("hidden", navigator.onLine);
+    }
+    window.addEventListener("online", () => { updateOfflineBanner(); showToast("Conexión recuperada"); });
+    window.addEventListener("offline", updateOfflineBanner);
 
     async function forzarActualizacionApp() {
       if ("serviceWorker" in navigator) { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.unregister())); }
@@ -231,7 +265,7 @@
       else { undoBtn.classList.add("hidden"); box.classList.add("pointer-events-none"); }
       box.classList.remove("opacity-0", "translate-y-2"); box.classList.add("opacity-100", "translate-y-0");
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => { box.classList.remove("opacity-100", "translate-y-0"); box.classList.add("opacity-0", "translate-y-2", "pointer-events-none"); undoBtn.classList.add("hidden"); currentUndoFn = null; }, currentUndoFn ? 3800 : 2100);
+      toastTimer = setTimeout(() => { box.classList.remove("opacity-100", "translate-y-0"); box.classList.add("opacity-0", "translate-y-2", "pointer-events-none"); undoBtn.classList.add("hidden"); currentUndoFn = null; }, currentUndoFn ? 4200 : 2100);
     }
 
     function saveExtras() { localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra)); scheduleSyncCompraState(); }
@@ -239,6 +273,16 @@
     function saveChecked() { localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds)); scheduleSyncCompraState(); }
     function saveLibres() { localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra)); scheduleSyncCompraState(); }
     function saveEnCasa() { localStorage.setItem("pickle_en_casa", JSON.stringify(state.enCasa)); scheduleSyncCompraState(); }
+    function saveFavRecetas() { localStorage.setItem("pickle_fav_recetas", JSON.stringify(state.favRecetas)); }
+
+    function toggleFavReceta(e, id) {
+      if (e) e.stopPropagation();
+      if (state.favRecetas[id]) delete state.favRecetas[id];
+      else state.favRecetas[id] = true;
+      saveFavRecetas();
+      renderRecetas();
+      showToast(state.favRecetas[id] ? "Guardada en favoritas" : "Quitada de favoritas");
+    }
 
     function scheduleSyncCompraState() {
       if (!state.apiUrl) return; clearTimeout(syncCompraTimer);
@@ -341,6 +385,12 @@
       return mejor;
     }
 
+    function esEmpateTecnico(p) {
+      if (!p) return false;
+      const vals = [toNum(p.ref_mercadona), toNum(p.ref_alcampo), toNum(p.ref_ahorramas)].filter(v => v > 0).sort((a, b) => a - b);
+      return vals.length >= 2 && (vals[1] - vals[0]) < 0.05;
+    }
+
     function detectarSeccion(nombre) {
       const n = String(nombre || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
       if (/(pollo|ternera|cerdo|pavo|lomo|jamon|bacon|salchich|hamburguesa|atun|salmon|merluza|gamba|pescado|carne|chorizo)/.test(n)) return "Carne y Pescado";
@@ -404,6 +454,7 @@
 
     window.addEventListener("resize", updatePageTitle);
     window.addEventListener("DOMContentLoaded", () => {
+      updateOfflineBanner();
       updatePageTitle();
       applyCompraModeButtons();
       updateDensityButton();
@@ -435,11 +486,12 @@
       );
     }
 
-    function openQueCocinoModal() {
+    function openQueCocinoModal(filtro = null) {
+      if (filtro !== null) state.queCocinoFiltro = filtro;
       const enCasaIds = Object.keys(state.enCasa).filter(k => !!state.enCasa[k]);
       const nombresEnCasa = state.ingredientes.filter(i => enCasaIds.includes(String(i.id))).map(i => i.nombre);
 
-      const ranking = state.recetas.map(r => {
+      let ranking = state.recetas.map(r => {
         const ings = r.ingredientes || [];
         if (!ings.length) return { r, pct: 0, tengo: 0, total: 0, faltan: [] };
         const faltan = [];
@@ -451,10 +503,12 @@
         return { r, pct: Math.round((tengo / ings.length) * 100), tengo, total: ings.length, faltan };
       }).sort((a, b) => b.pct - a.pct || a.faltan.length - b.faltan.length);
 
+      if (state.queCocinoFiltro === "casi") ranking = ranking.filter(x => x.pct >= 75);
+
       const listHtml = ranking.map(x => `
         <div onclick="closeModal(); openRecetaDetail('${escAttr(x.r.id)}')" class="p-3.5 rounded-2xl border border-zinc-200 bg-white flex items-center justify-between gap-3 cursor-pointer">
           <div class="min-w-0 flex-1">
-            <p class="text-sm font-bold text-zinc-900 truncate">${escHtml(x.r.nombre)}</p>
+            <p class="text-sm font-bold text-zinc-900 truncate">${state.favRecetas[x.r.id] ? '❤️ ' : ''}${escHtml(x.r.nombre)}</p>
             <p class="text-xs text-zinc-500 mt-0.5">${x.total === 0 ? "Sin ingredientes definidos" : (x.faltan.length === 0 ? "✅ Lo tienes todo" : `Te falta: ${escHtml(x.faltan.slice(0, 3).join(", "))}${x.faltan.length > 3 ? "…" : ""}`)}</p>
           </div>
           <span class="shrink-0 px-2.5 py-1 rounded-full text-xs font-bold ${x.pct === 100 ? 'bg-emerald-100 text-emerald-800' : (x.pct >= 50 ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600')}">${x.pct}%</span>
@@ -468,7 +522,11 @@
             <p class="text-xs text-zinc-600">Marca los productos que tienes en casa desde la pestaña <b>Precios</b> (botón <b>Casa</b>). También puedes generar una receta nueva fuera:</p>
             <button type="button" onclick="copiarPromptRecetaIA()" class="w-full py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">📋 Copiar prompt para Gemini / ChatGPT</button>
           </div>
-          <div class="space-y-2">${listHtml || '<p class="text-sm text-zinc-400 text-center py-6">Aún no tienes recetas guardadas.</p>'}</div>
+          <div class="flex gap-2">
+            <button type="button" onclick="openQueCocinoModal('todas')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold border ${state.queCocinoFiltro === 'todas' ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-700 border-zinc-200'}">Todas</button>
+            <button type="button" onclick="openQueCocinoModal('casi')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold border ${state.queCocinoFiltro === 'casi' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-zinc-700 border-zinc-200'}">Me falta poco (≥ 75%)</button>
+          </div>
+          <div class="space-y-2">${listHtml || '<p class="text-sm text-zinc-400 text-center py-6">No hay recetas que cumplan este filtro.</p>'}</div>
         </div>`
       );
     }
@@ -642,11 +700,11 @@
     function openStatsModal() { const counts = { Mercadona: 0, Alcampo: 0, "Ahorramás": 0 }; state.precios.forEach(p => { if (counts[p.mas_barato_kg_l] !== undefined) counts[p.mas_barato_kg_l]++; }); const ranking = Object.entries(counts).sort((a, b) => b[1] - a[1]); let costeSemana = 0; state.menu.forEach(m => { const r = state.recetas.find(x => String(x.id) === String(m.receta_id)); if (r) costeSemana += calcularCosteReceta(r, m.raciones); }); const media = state.menu.length ? costeSemana / state.menu.length : 0; openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">Estadísticas</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-4"><div class="grid grid-cols-2 gap-3"><div class="p-4 rounded-2xl bg-[#fcf8f5] border border-zinc-200"><span class="text-xs text-zinc-500 block">Coste medio / plato</span><span class="text-xl font-bold text-zinc-900">${formatEur(media)}</span></div><div class="p-4 rounded-2xl bg-[#fcf8f5] border border-zinc-200"><span class="text-xs text-zinc-500 block">Líder en €/kg·L</span><span class="text-xl font-bold text-emerald-700">${ranking[0][1] > 0 ? ranking[0][0] : "—"}</span></div></div><div class="p-4 rounded-2xl bg-[#fcf8f5] border border-zinc-200 space-y-3">${ranking.map(([sup, cnt]) => { const pct = Math.round((cnt / Math.max(1, state.precios.length)) * 100); return `<div class="space-y-1"><div class="flex justify-between text-sm"><span class="font-medium text-zinc-800">${sup}</span><span class="font-bold text-zinc-900">${cnt} (${pct}%)</span></div><div class="w-full h-2 bg-zinc-200/80 rounded-full overflow-hidden"><div class="h-full bg-zinc-900 rounded-full" style="width:${pct}%"></div></div></div>`; }).join("")}</div></div>`); }
     function openConfigModal() { openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">Configuración</h2>${state.apiUrl ? `<button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button>` : ""}</div>`, `<div class="p-5 overflow-y-auto space-y-4"><div class="space-y-2"><label class="text-sm font-semibold text-zinc-800 block">URL de Google Apps Script</label><input id="inputApiUrl" type="url" value="${escHtml(state.apiUrl)}" class="w-full border border-zinc-300 rounded-2xl px-4 py-3 text-sm"></div><div class="grid grid-cols-2 gap-3"><div class="space-y-1.5"><label class="text-xs font-semibold text-zinc-700 block">Clave API</label><input id="inputApiKey" type="password" value="${escHtml(state.apiKey)}" class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2.5 text-sm"></div><div class="space-y-1.5"><label class="text-xs font-semibold text-zinc-700 block">Tope semanal (€)</label><input id="inputBudgetTarget" type="number" min="0" step="1" value="${state.presupuestoObjetivo || ''}" class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2.5 text-sm"></div></div><div class="space-y-1.5"><label class="text-xs font-semibold text-zinc-700 block">Token GitHub (permiso workflow_dispatch)</label><input id="inputGhToken" type="password" value="${escHtml(localStorage.getItem('pickle_gh_token') || '')}" class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2.5 text-sm"></div><button onclick="saveApiUrl()" class="w-full py-3.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Guardar y conectar</button><div class="pt-3 border-t border-zinc-200 space-y-2.5"><button type="button" onclick="limpiarCandidatosViejos()" class="save-lock w-full py-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-zinc-800 text-sm font-semibold">Limpiar candidatos huérfanos</button><button type="button" onclick="forzarActualizacionApp()" class="w-full py-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-zinc-800 text-sm font-semibold">Forzar actualización de caché PWA</button><div class="grid grid-cols-2 gap-2"><button type="button" onclick="exportBackup()" class="py-3 rounded-2xl bg-zinc-100 text-zinc-800 text-sm font-semibold">Exportar JSON</button><label class="py-3 rounded-2xl bg-zinc-100 text-zinc-800 text-sm font-semibold text-center cursor-pointer">Importar JSON<input type="file" accept=".json,application/json" onchange="importBackup(event)" class="hidden"></label></div><p class="text-xs text-zinc-400 text-center">Versión ${APP_VERSION}</p></div></div>`); }
     function openLogsScraperModal() { const rows = [...state.logsScraper].reverse().map(l => { const ok = String(l.estado || "").toUpperCase() === "OK"; return `<div class="p-3 rounded-2xl border border-zinc-200 bg-white flex items-start justify-between gap-2"><div class="min-w-0"><p class="text-sm font-semibold text-zinc-900 truncate">${escHtml(l.ingrediente || "")} · ${escHtml(l.supermercado || "")}</p><p class="text-xs text-zinc-500 truncate">${escHtml(l.fecha || "")} · ${escHtml(l.detalle || "")}</p></div><span class="shrink-0 px-2.5 py-1 rounded-full text-xs font-bold ${ok ? 'bg-emerald-50 text-emerald-700' : 'bg-zinc-200 text-zinc-800'}">${escHtml(l.estado || "-")}</span></div>`; }).join(""); openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">Logs del scraper</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-2">${rows || '<p class="text-sm text-zinc-400 text-center py-6">Sin registros.</p>'}</div>`); }
-    function openCompraOpcionesModal() { openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">Opciones de compra</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-3"><div class="grid grid-cols-2 gap-2.5"><button type="button" onclick="openGuardarTicketModal()" class="py-3.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Guardar ticket</button><button type="button" onclick="openHistorialComprasModal()" class="py-3.5 rounded-2xl bg-zinc-100 text-zinc-900 text-sm font-semibold">Historial</button></div><div class="space-y-2 pt-1"><button type="button" onclick="closeModal(); copiarListaCompra()" class="w-full text-left px-4 py-3.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-sm font-semibold flex justify-between"><span>Copiar lista</span><span>→</span></button><button type="button" onclick="closeModal(); openBudgetPrompt()" class="w-full text-left px-4 py-3.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-sm font-semibold flex justify-between"><span>${state.presupuestoObjetivo > 0 ? `Tope: ${formatEur(state.presupuestoObjetivo)}` : 'Fijar tope semanal'}</span><span>→</span></button><button type="button" onclick="closeModal(); clearCheckedItems()" class="w-full text-left px-4 py-3.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-sm font-semibold flex justify-between"><span>Limpiar tachados</span><span>→</span></button><button type="button" onclick="closeModal(); vaciarCesta()" class="w-full text-left px-4 py-3.5 rounded-2xl bg-red-50 border border-red-200 text-sm font-semibold text-red-600 flex justify-between"><span>Vaciar cesta</span><span>✕</span></button></div></div>`); }
+    function openCompraOpcionesModal() { openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">Opciones de compra</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-3"><div class="grid grid-cols-2 gap-2.5"><button type="button" onclick="openGuardarTicketModal()" class="py-3.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Guardar ticket</button><button type="button" onclick="openHistorialComprasModal()" class="py-3.5 rounded-2xl bg-zinc-100 text-zinc-900 text-sm font-semibold">Historial</button></div><div class="space-y-2 pt-1"><button type="button" onclick="closeModal(); copiarListaCompra()" class="w-full text-left px-4 py-3.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-sm font-semibold flex justify-between"><span>Copiar lista (WhatsApp)</span><span>→</span></button><button type="button" onclick="closeModal(); openBudgetPrompt()" class="w-full text-left px-4 py-3.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-sm font-semibold flex justify-between"><span>${state.presupuestoObjetivo > 0 ? `Tope: ${formatEur(state.presupuestoObjetivo)}` : 'Fijar tope semanal'}</span><span>→</span></button><button type="button" onclick="closeModal(); clearCheckedItems()" class="w-full text-left px-4 py-3.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-sm font-semibold flex justify-between"><span>Limpiar tachados</span><span>→</span></button><button type="button" onclick="closeModal(); vaciarCesta()" class="w-full text-left px-4 py-3.5 rounded-2xl bg-red-50 border border-red-200 text-sm font-semibold text-red-600 flex justify-between"><span>Vaciar cesta</span><span>✕</span></button></div></div>`); }
     async function limpiarCandidatosViejos() { const r = await apiPost({ action: "clean_candidatos" }); if (r && r.ok) { showToast(r.removed > 0 ? `Limpiados ${r.removed}` : "Todo limpio"); await loadAllData(); } }
     function openBudgetPrompt() { const v = prompt("Tope semanal en € (0 para quitar):", state.presupuestoObjetivo || ""); if (v === null) return; state.presupuestoObjetivo = Math.max(0, Number(String(v).replace(",", ".")) || 0); localStorage.setItem("pickle_budget_target", String(state.presupuestoObjetivo)); scheduleSyncCompraState(); renderMenu(); renderCompra(); }
-    function exportBackup() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify({ apiUrl: state.apiUrl, apiKey: state.apiKey, checkedIds: state.checkedIds, extrasCompra: state.extrasCompra, libresCompra: state.libresCompra, enCasa: state.enCasa, notasCompra: state.notasCompra, presupuestoObjetivo: state.presupuestoObjetivo, compraMode: state.compraMode, focusSuper: state.focusSuper, precioView: state.precioView }, null, 2)], { type: "application/json" })); a.download = `despensa_backup_${new Date().toISOString().slice(0, 10)}.json`; a.click(); URL.revokeObjectURL(a.href); }
-    function importBackup(event) { const f = event.target.files?.[0]; if (!f) return; const r = new FileReader(); r.onload = () => { try { const d = JSON.parse(r.result); if (d.apiUrl) { state.apiUrl = d.apiUrl; localStorage.setItem("pickle_api_url", d.apiUrl); } if (typeof d.apiKey === "string") { state.apiKey = d.apiKey; localStorage.setItem("pickle_api_key", d.apiKey); } if (d.checkedIds) state.checkedIds = d.checkedIds; if (d.extrasCompra) state.extrasCompra = d.extrasCompra; if (Array.isArray(d.libresCompra)) state.libresCompra = d.libresCompra; if (d.enCasa) state.enCasa = d.enCasa; if (d.notasCompra) state.notasCompra = d.notasCompra; if (typeof d.presupuestoObjetivo === "number") { state.presupuestoObjetivo = d.presupuestoObjetivo; localStorage.setItem("pickle_budget_target", String(d.presupuestoObjetivo)); } if (d.compraMode) { state.compraMode = d.compraMode; localStorage.setItem("pickle_compra_mode", d.compraMode); } if (typeof d.focusSuper === "string") { state.focusSuper = d.focusSuper; localStorage.setItem("pickle_focus_super", d.focusSuper); } if (d.precioView) { state.precioView = d.precioView; localStorage.setItem("pickle_precio_view", d.precioView); } localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds)); localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra)); localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra)); localStorage.setItem("pickle_en_casa", JSON.stringify(state.enCasa)); localStorage.setItem("pickle_notas_compra", JSON.stringify(state.notasCompra)); scheduleSyncCompraState(); applyCompraModeButtons(); updateDensityButton(); closeModal(); renderAll(); showToast("Copia restaurada"); } catch { alert("JSON no válido."); } }; r.readAsText(f); }
+    function exportBackup() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify({ apiUrl: state.apiUrl, apiKey: state.apiKey, checkedIds: state.checkedIds, extrasCompra: state.extrasCompra, libresCompra: state.libresCompra, enCasa: state.enCasa, favRecetas: state.favRecetas, notasCompra: state.notasCompra, presupuestoObjetivo: state.presupuestoObjetivo, compraMode: state.compraMode, focusSuper: state.focusSuper, precioView: state.precioView }, null, 2)], { type: "application/json" })); a.download = `despensa_backup_${new Date().toISOString().slice(0, 10)}.json`; a.click(); URL.revokeObjectURL(a.href); }
+    function importBackup(event) { const f = event.target.files?.[0]; if (!f) return; const r = new FileReader(); r.onload = () => { try { const d = JSON.parse(r.result); if (d.apiUrl) { state.apiUrl = d.apiUrl; localStorage.setItem("pickle_api_url", d.apiUrl); } if (typeof d.apiKey === "string") { state.apiKey = d.apiKey; localStorage.setItem("pickle_api_key", d.apiKey); } if (d.checkedIds) state.checkedIds = d.checkedIds; if (d.extrasCompra) state.extrasCompra = d.extrasCompra; if (Array.isArray(d.libresCompra)) state.libresCompra = d.libresCompra; if (d.enCasa) state.enCasa = d.enCasa; if (d.favRecetas) { state.favRecetas = d.favRecetas; saveFavRecetas(); } if (d.notasCompra) state.notasCompra = d.notasCompra; if (typeof d.presupuestoObjetivo === "number") { state.presupuestoObjetivo = d.presupuestoObjetivo; localStorage.setItem("pickle_budget_target", String(d.presupuestoObjetivo)); } if (d.compraMode) { state.compraMode = d.compraMode; localStorage.setItem("pickle_compra_mode", d.compraMode); } if (typeof d.focusSuper === "string") { state.focusSuper = d.focusSuper; localStorage.setItem("pickle_focus_super", d.focusSuper); } if (d.precioView) { state.precioView = d.precioView; localStorage.setItem("pickle_precio_view", d.precioView); } localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds)); localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra)); localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra)); localStorage.setItem("pickle_en_casa", JSON.stringify(state.enCasa)); localStorage.setItem("pickle_notas_compra", JSON.stringify(state.notasCompra)); scheduleSyncCompraState(); applyCompraModeButtons(); updateDensityButton(); closeModal(); renderAll(); showToast("Copia restaurada"); } catch { alert("JSON no válido."); } }; r.readAsText(f); }
     function saveApiUrl() { const val = document.getElementById("inputApiUrl").value.trim(); if (!val.startsWith("http")) return alert("URL no válida"); state.apiUrl = val; localStorage.setItem("pickle_api_url", val); const k = document.getElementById("inputApiKey")?.value.trim() || ""; state.apiKey = k; if (k) localStorage.setItem("pickle_api_key", k); else localStorage.removeItem("pickle_api_key"); state.presupuestoObjetivo = Math.max(0, Number(String(document.getElementById("inputBudgetTarget")?.value || "").replace(",", ".")) || 0); localStorage.setItem("pickle_budget_target", String(state.presupuestoObjetivo)); const g = document.getElementById("inputGhToken")?.value.trim() || ""; if (g) localStorage.setItem("pickle_gh_token", g); else localStorage.removeItem("pickle_gh_token"); closeModal(); loadAllData(); }
     function buildGetUrl() { return !state.apiKey ? state.apiUrl : `${state.apiUrl}${state.apiUrl.includes("?") ? "&" : "?"}key=${encodeURIComponent(state.apiKey)}`; }
 
@@ -696,7 +754,23 @@
     function getPrecioObj(id) { return state.precios.find(p => String(p.id) === String(id)) || null; }
     function getHistoricoProducto(id, sup) { return state.historialPrecios.filter(h => String(h.id_ingrediente) === String(id) && String(h.supermercado) === String(sup)).map(h => ({ fecha: String(h.fecha || ""), pack: toNum(h.precio_pack), ref: toNum(h.precio_kg_l), formato: String(h.formato || "").trim() })).filter(h => h.pack > 0); }
     function getTendenciaInfo(id, sup) { const h = getHistoricoProducto(id, sup); if (h.length < 2) return null; const act = h[h.length - 1], prev = h[h.length - 2], diff = Number((act.pack - prev.pack).toFixed(2)), esMinimo = act.pack <= Math.min(...h.map(x => x.pack)), pf = f => { const m = String(f || "").match(/(\d+[.,]?\d*)/); return m ? Number(m[1].replace(",", ".")) : 0; }, fA = pf(act.formato), fP = pf(prev.formato); return { diff, esMinimo, actualPack: act.pack, reduflacion: fA > 0 && fP > 0 && fA < fP && act.pack >= prev.pack, prevFormato: prev.formato, actualFormato: act.formato }; }
-    function buildSparklineSvg(id, sup) { const h = getHistoricoProducto(id, sup).slice(-12); if (h.length < 2) return ""; const vals = h.map(x => x.pack), min = Math.min(...vals), max = Math.max(...vals), range = max - min, w = 240, ht = 46, pad = 6, isFlat = range < 0.0001; const line = isFlat ? `<line x1="${pad}" y1="${(ht / 2).toFixed(1)}" x2="${(w - pad).toFixed(1)}" y2="${(ht / 2).toFixed(1)}" stroke="#a1a1aa" stroke-width="2" stroke-dasharray="4 3" stroke-linecap="round" />` : `<polyline fill="none" stroke="#18181b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${vals.map((v, i) => `${(pad + (i / (vals.length - 1)) * (w - pad * 2)).toFixed(1)},${(ht - pad - ((v - min) / range) * (ht - pad * 2)).toFixed(1)}`).join(" ")}" />`; return `<div class="rounded-2xl bg-[#fcf8f5] border border-zinc-200 p-3 space-y-1.5"><div class="flex justify-between text-xs text-zinc-500"><span>${isFlat ? `Sin cambios (${h.length} reg.)` : `Evolución (${h.length} reg.)`}</span><span>Mín: <b>${formatEur(min)}</b> · Máx: <b>${formatEur(max)}</b></span></div><svg viewBox="0 0 ${w} ${ht}" class="w-full h-11 overflow-visible">${line}</svg></div>`; }
+
+    function buildSparklineSvg(id, sup) {
+      const h = getHistoricoProducto(id, sup).slice(-12);
+      if (h.length < 2) return "";
+      const vals = h.map(x => x.pack), min = Math.min(...vals), max = Math.max(...vals), range = max - min, w = 240, ht = 46, pad = 6, isFlat = range < 0.0001;
+      const line = isFlat
+        ? `<line x1="${pad}" y1="${(ht / 2).toFixed(1)}" x2="${(w - pad).toFixed(1)}" y2="${(ht / 2).toFixed(1)}" stroke="#a1a1aa" stroke-width="2" stroke-dasharray="4 3" stroke-linecap="round" />`
+        : `<polyline fill="none" stroke="#18181b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${vals.map((v, i) => `${(pad + (i / (vals.length - 1)) * (w - pad * 2)).toFixed(1)},${(ht - pad - ((v - min) / range) * (ht - pad * 2)).toFixed(1)}`).join(" ")}" />`;
+      const fStart = String(h[0].fecha || "").slice(0, 10);
+      const fEnd = String(h[h.length - 1].fecha || "").slice(0, 10);
+      return `<div class="rounded-2xl bg-[#fcf8f5] border border-zinc-200 p-3 space-y-1.5">
+        <div class="flex justify-between text-xs text-zinc-500"><span>${isFlat ? `Sin cambios (${h.length} reg.)` : `Evolución (${h.length} reg.)`}</span><span>Mín: <b>${formatEur(min)}</b> · Máx: <b>${formatEur(max)}</b></span></div>
+        <svg viewBox="0 0 ${w} ${ht}" class="w-full h-11 overflow-visible">${line}</svg>
+        <div class="flex justify-between text-[11px] text-zinc-400"><span>${escHtml(fStart)}</span><span>${escHtml(fEnd)}</span></div>
+      </div>`;
+    }
+
     function getPriceInSuper(p, sup) { return !p ? 0 : (sup === "Mercadona" ? toNum(p.precio_mercadona) : (sup === "Alcampo" ? toNum(p.precio_alcampo) : (sup === "Ahorramás" ? toNum(p.precio_ahorramas) : 0))); }
     function getSuperPackInfo(p) { if (!p) return null; const ops = [{ sup: "Mercadona", val: toNum(p.precio_mercadona) }, { sup: "Alcampo", val: toNum(p.precio_alcampo) }, { sup: "Ahorramás", val: toNum(p.precio_ahorramas) }].filter(o => o.val > 0); if (!ops.length) return null; ops.sort((a, b) => a.val - b.val); return ops[0]; }
     function getBestImage(p, id, forced = null) { if (p) { const t = forced || String(p.mas_barato_kg_l || "").trim(); if (t === "Mercadona" && p.img_mercadona) return p.img_mercadona; if (t === "Alcampo" && p.img_alcampo) return p.img_alcampo; if (t === "Ahorramás" && p.img_ahorramas) return p.img_ahorramas; if (p.img_mercadona) return p.img_mercadona; if (p.img_alcampo) return p.img_alcampo; if (p.img_ahorramas) return p.img_ahorramas; } return state.candidatos.find(x => String(x.id_ingrediente) === String(id) && x.imagen_url)?.imagen_url || ""; }
@@ -740,14 +814,34 @@
     function handleMenuDragLeave(e) { e.currentTarget.classList.remove("drag-over"); }
     async function handleMenuDrop(e, tDia, tTurno) { e.preventDefault(); e.currentTarget.classList.remove("drag-over"); if (!dragSource) return; const s = dragSource; dragSource = null; if (s.dia === tDia && s.turno === tTurno) return; const sE = state.menu.find(m => m.dia === s.dia && m.turno === s.turno); if (!sE) return; const tE = state.menu.find(m => m.dia === tDia && m.turno === tTurno); state.menu = state.menu.filter(m => !(m.dia === s.dia && m.turno === s.turno) && !(m.dia === tDia && m.turno === tTurno)); state.menu.push({ ...sE, dia: tDia, turno: tTurno }); if (tE) state.menu.push({ ...tE, dia: s.dia, turno: s.turno }); saveCache(); renderAll(); await apiPost({ action: "save_menu", items: state.menu }); showToast(tE ? "Platos intercambiados" : `Movido al ${tDia} (${tTurno})`); }
     function renderAprovechamientoMenu() { const box = document.getElementById("menuAprovechamientoBox"); if (!box) return; const mapa = {}; state.menu.forEach(sl => { const r = state.recetas.find(x => String(x.id) === String(sl.receta_id)); if (!r) return; (r.ingredientes || []).forEach(ing => { if (!mapa[ing.ing_id]) mapa[ing.ing_id] = { nombre: ing.nombre, platos: new Set(), total: 0 }; mapa[ing.ing_id].platos.add(r.nombre); mapa[ing.ing_id].total += Number(ing.cantidad) || 0; }); }); const comp = Object.values(mapa).filter(x => x.platos.size >= 2).sort((a, b) => b.platos.size - a.platos.size).slice(0, 3); if (!comp.length) { box.classList.add("hidden"); return; } box.classList.remove("hidden"); box.innerHTML = `<b>Aprovechamiento:</b> ${comp.map(c => `${escHtml(c.nombre)} (${c.platos.size} platos)`).join(" · ")}`; }
-    function renderMenu() { renderAprovechamientoMenu(); let costeSemana = 0, asignados = 0, totalSlots = DIAS.length * TURNOS.length; document.getElementById("menuPillsContainer").innerHTML = DIAS.map(d => { const c = state.menu.filter(m => m.dia === d).length; return `<a href="#dia-${d}" class="shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border ${c > 0 ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-200"}">${d.slice(0, 3)}${c > 0 ? ` · ${c}` : ""}</a>`; }).join(""); document.getElementById("menuDaysContainer").innerHTML = DIAS.map(dia => { const slots = TURNOS.map(turno => { const e = state.menu.find(m => m.dia === dia && m.turno === turno), r = e ? state.recetas.find(x => String(x.id) === String(e.receta_id)) : null, esC = turno === "Comida", dnd = `ondragover="handleMenuDragOver(event)" ondragleave="handleMenuDragLeave(event)" ondrop="handleMenuDrop(event, '${dia}', '${turno}')"`; if (r) { asignados++; const coste = calcularCosteReceta(r, e.raciones); costeSemana += coste; return `<div draggable="true" ondragstart="handleMenuDragStart(event, '${dia}', '${turno}')" ${dnd} class="flex items-center justify-between gap-2.5 p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200 cursor-grab"><div onclick="openRecetaDetail('${escAttr(r.id)}', ${e.raciones})" class="cursor-pointer flex-1 min-w-0"><div class="flex items-center gap-2 mb-1 flex-wrap"><span class="px-2 py-0.5 rounded-full text-xs font-semibold border ${esC ? "bg-orange-50 text-orange-700 border-orange-200" : "bg-indigo-50 text-indigo-700 border-indigo-200"}">${esC ? "☀️ Comida" : "🌙 Cena"}</span><span class="text-xs text-zinc-500">${e.raciones} rac. · ${r.tiempo_min || 20} min</span></div><p class="text-base font-semibold text-zinc-900 line-clamp-2">${escHtml(r.nombre)}</p></div><div class="flex items-center gap-1.5 shrink-0"><span class="text-sm font-bold bg-white px-2.5 py-1.5 rounded-xl border border-zinc-200">${formatEur(coste)}</span><button onclick="removeMenuSlot('${dia}', '${turno}')" class="save-lock w-9 h-9 rounded-xl text-zinc-500 hover:bg-red-50 hover:text-red-600 text-sm">✕</button></div></div>`; } return `<button ${dnd} onclick="openSelectRecetaForSlot('${dia}', '${turno}')" class="w-full flex items-center justify-between p-3.5 rounded-2xl border border-dashed border-zinc-300 hover:border-zinc-900 hover:bg-white text-left"><span class="text-sm text-zinc-500">${esC ? "☀️ Comida" : "🌙 Cena"} sin planificar</span><span class="text-xs font-semibold text-zinc-800 bg-zinc-100 px-3 py-1.5 rounded-lg">+ Elegir</span></button>`; }).join(""); return `<div id="dia-${dia}" class="glass rounded-3xl p-4 space-y-3 scroll-mt-20"><div class="flex items-center justify-between px-1"><h3 class="text-base font-bold">${dia}</h3><span class="text-xs text-zinc-500">${state.menu.filter(m => m.dia === dia).length}/2</span></div><div class="space-y-2.5">${slots}</div></div>`; }).join(""); const pct = Math.round((asignados / totalSlots) * 100), media = asignados ? costeSemana / asignados : 0, tope = state.presupuestoObjetivo; document.getElementById("menuSummaryBox").innerHTML = `<div class="flex items-center gap-2 flex-wrap"><span class="text-xs font-medium text-zinc-500">Presupuesto semanal (${asignados}/${totalSlots})</span><button type="button" onclick="openBudgetPrompt()" class="text-xs font-semibold text-zinc-700 underline">${tope > 0 ? `Tope ${formatEur(tope)}` : 'Fijar tope'}</button></div><div class="flex items-baseline gap-2 flex-wrap"><span id="menuTotalCost" class="text-2xl font-bold ${tope > 0 && costeSemana > tope ? 'text-red-600' : 'text-zinc-900'}">${costeSemana.toFixed(2).replace(".", ",")} €</span><span class="text-xs text-zinc-500">~${media.toFixed(2).replace(".", ",")} €/plato</span></div><div class="w-48 h-2 bg-zinc-200/80 rounded-full mt-2 overflow-hidden"><div class="h-full ${tope > 0 ? budgetBarColor((costeSemana / tope) * 100) : 'bg-zinc-900'} rounded-full" style="width:${tope > 0 ? Math.min(100, Math.round((costeSemana / tope) * 100)) : pct}%"></div></div>`; }
+    function renderMenu() { renderAprovechamientoMenu(); let costeSemana = 0, asignados = 0, totalSlots = DIAS.length * TURNOS.length; document.getElementById("menuPillsContainer").innerHTML = DIAS.map(d => { const c = state.menu.filter(m => m.dia === d).length; return `<a href="#dia-${d}" class="shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border ${c > 0 ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-200"}">${d.slice(0, 3)}${c > 0 ? ` · ${c}` : ""}</a>`; }).join(""); document.getElementById("menuDaysContainer").innerHTML = DIAS.map(dia => { const slots = TURNOS.map(turno => { const e = state.menu.find(m => m.dia === dia && m.turno === turno), r = e ? state.recetas.find(x => String(x.id) === String(e.receta_id)) : null, esC = turno === "Comida", dnd = `ondragover="handleMenuDragOver(event)" ondragleave="handleMenuDragLeave(event)" ondrop="handleMenuDrop(event, '${dia}', '${turno}')"`; if (r) { asignados++; const coste = calcularCosteReceta(r, e.raciones); costeSemana += coste; return `<div draggable="true" ondragstart="handleMenuDragStart(event, '${dia}', '${turno}')" ${dnd} class="flex items-center justify-between gap-2.5 p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200 cursor-grab"><div onclick="openRecetaDetail('${escAttr(r.id)}', ${e.raciones})" class="cursor-pointer flex-1 min-w-0"><div class="flex items-center gap-2 mb-1 flex-wrap"><span class="px-2 py-0.5 rounded-full text-xs font-semibold border ${esC ? "bg-orange-50 text-orange-700 border-orange-200" : "bg-indigo-50 text-indigo-700 border-indigo-200"}">${esC ? "☀️ Comida" : "🌙 Cena"}</span><span class="text-xs text-zinc-500">${e.raciones} rac. · ${r.tiempo_min || 20} min</span></div><p class="text-base font-semibold text-zinc-900 line-clamp-2">${state.favRecetas[r.id] ? '❤️ ' : ''}${escHtml(r.nombre)}</p></div><div class="flex items-center gap-1.5 shrink-0"><span class="text-sm font-bold bg-white px-2.5 py-1.5 rounded-xl border border-zinc-200">${formatEur(coste)}</span><button onclick="removeMenuSlot('${dia}', '${turno}')" class="save-lock w-9 h-9 rounded-xl text-zinc-500 hover:bg-red-50 hover:text-red-600 text-sm">✕</button></div></div>`; } return `<button ${dnd} onclick="openSelectRecetaForSlot('${dia}', '${turno}')" class="w-full flex items-center justify-between p-3.5 rounded-2xl border border-dashed border-zinc-300 hover:border-zinc-900 hover:bg-white text-left"><span class="text-sm text-zinc-500">${esC ? "☀️ Comida" : "🌙 Cena"} sin planificar</span><span class="text-xs font-semibold text-zinc-800 bg-zinc-100 px-3 py-1.5 rounded-lg">+ Elegir</span></button>`; }).join(""); return `<div id="dia-${dia}" class="glass rounded-3xl p-4 space-y-3 scroll-mt-20"><div class="flex items-center justify-between px-1"><h3 class="text-base font-bold">${dia}</h3><span class="text-xs text-zinc-500">${state.menu.filter(m => m.dia === dia).length}/2</span></div><div class="space-y-2.5">${slots}</div></div>`; }).join(""); const pct = Math.round((asignados / totalSlots) * 100), media = asignados ? costeSemana / asignados : 0, tope = state.presupuestoObjetivo; document.getElementById("menuSummaryBox").innerHTML = `<div class="flex items-center gap-2 flex-wrap"><span class="text-xs font-medium text-zinc-500">Presupuesto semanal (${asignados}/${totalSlots})</span><button type="button" onclick="openBudgetPrompt()" class="text-xs font-semibold text-zinc-700 underline">${tope > 0 ? `Tope ${formatEur(tope)}` : 'Fijar tope'}</button></div><div class="flex items-baseline gap-2 flex-wrap"><span id="menuTotalCost" class="text-2xl font-bold ${tope > 0 && costeSemana > tope ? 'text-red-600' : 'text-zinc-900'}">${costeSemana.toFixed(2).replace(".", ",")} €</span><span class="text-xs text-zinc-500">~${media.toFixed(2).replace(".", ",")} €/plato</span></div><div class="w-48 h-2 bg-zinc-200/80 rounded-full mt-2 overflow-hidden"><div class="h-full ${tope > 0 ? budgetBarColor((costeSemana / tope) * 100) : 'bg-zinc-900'} rounded-full" style="width:${tope > 0 ? Math.min(100, Math.round((costeSemana / tope) * 100)) : pct}%"></div></div>`; }
     function openPlantillasModal() { const list = state.plantillasMenu.map(t => `<div class="flex items-center justify-between gap-2 p-3.5 rounded-2xl border border-zinc-200 bg-white"><div class="min-w-0"><p class="text-sm font-bold truncate">${escHtml(t.nombre)}</p><p class="text-xs text-zinc-500">${safeJsonParse(t.items_json, []).length} turnos</p></div><div class="flex items-center gap-1.5 shrink-0"><button type="button" onclick="aplicarPlantillaMenu('${escAttr(t.id)}')" class="save-lock px-3.5 py-2 rounded-xl bg-zinc-900 text-white text-xs font-semibold">Aplicar</button><button type="button" onclick="borrarPlantillaMenu('${escAttr(t.id)}')" class="save-lock w-9 h-9 rounded-xl text-zinc-500 hover:bg-red-50 hover:text-red-600 text-sm">✕</button></div></div>`).join(""); openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">Plantillas</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-4"><div class="p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200 flex gap-2"><input id="inputTplNombre" type="text" placeholder="Nombre..." class="flex-1 min-w-0 border border-zinc-200 rounded-xl px-3 py-2.5 text-sm bg-white"><button type="button" onclick="guardarPlantillaActual()" class="save-lock px-4 py-2.5 rounded-xl bg-zinc-900 text-white text-sm font-semibold shrink-0">Guardar</button></div><div class="space-y-2">${list || '<p class="text-sm text-zinc-400 text-center py-6">Sin plantillas.</p>'}</div></div>`); }
     async function guardarPlantillaActual() { if (!state.menu.length) return showToast("Menú vacío"); const nombre = document.getElementById("inputTplNombre")?.value.trim(); if (!nombre) return showToast("Escribe un nombre"); const res = await apiPost({ action: "save_plantilla_menu", nombre, items: state.menu }); if (res && res.ok) { showToast("Guardada"); await loadAllData(); openPlantillasModal(); } }
     async function aplicarPlantillaMenu(id) { const t = state.plantillasMenu.find(x => String(x.id) === String(id)); if (!t) return; if (state.menu.length && !confirm(`¿Sustituir por «${t.nombre}»?`)) return; state.menu = safeJsonParse(t.items_json, []); saveCache(); closeModal(); renderAll(); await apiPost({ action: "save_menu", items: state.menu }); showToast("Aplicada"); }
     async function borrarPlantillaMenu(id) { if (!confirm("¿Eliminar?")) return; const res = await apiPost({ action: "delete_plantilla_menu", id }); if (res && res.ok) { await loadAllData(); openPlantillasModal(); } }
-    async function autocompletarMenu() { if (!state.recetas.length) return showToast("Crea recetas primero"); let n = 0; DIAS.forEach(d => TURNOS.forEach(t => { if (!state.menu.find(m => m.dia === d && m.turno === t)) { const pool = state.recetas.filter(r => String(r.categoria || "").toLowerCase() === t.toLowerCase()), src = pool.length ? pool : state.recetas, pick = src[Math.floor(Math.random() * src.length)]; state.menu.push({ dia: d, turno: t, receta_id: pick.id, raciones: Number(pick.raciones) || 2 }); n++; } })); if (!n) return showToast("Semana completa"); saveCache(); renderAll(); await apiPost({ action: "save_menu", items: state.menu }); showToast(`Rellenados ${n}`); }
+
+    async function autocompletarMenu() {
+      if (!state.recetas.length) return showToast("Crea recetas primero");
+      let n = 0;
+      DIAS.forEach(d => TURNOS.forEach(t => {
+        if (!state.menu.find(m => m.dia === d && m.turno === t)) {
+          const pool = state.recetas.filter(r => String(r.categoria || "").toLowerCase() === t.toLowerCase());
+          const src = pool.length ? pool : state.recetas;
+          const favs = src.filter(r => !!state.favRecetas[r.id]);
+          const elegibles = (favs.length && Math.random() < 0.65) ? favs : src;
+          const pick = elegibles[Math.floor(Math.random() * elegibles.length)];
+          state.menu.push({ dia: d, turno: t, receta_id: pick.id, raciones: Number(pick.raciones) || 2 });
+          n++;
+        }
+      }));
+      if (!n) return showToast("Semana completa");
+      saveCache(); renderAll();
+      await apiPost({ action: "save_menu", items: state.menu });
+      showToast(`Rellenados ${n} turnos`);
+    }
+
     async function vaciarMenuSemanal() { if (!state.menu.length || !confirm("¿Vaciar menú?")) return; const bk = state.menu.map(m => ({ ...m })); state.menu = []; saveCache(); renderAll(); await apiPost({ action: "save_menu", items: [] }); showToast("Menú vaciado", async () => { state.menu = bk; saveCache(); renderAll(); await apiPost({ action: "save_menu", items: state.menu }); }); }
-    function openSelectRecetaForSlot(dia, turno) { const list = state.recetas.map(r => `<button onclick="assignMenuSlot('${dia}', '${turno}', '${escAttr(r.id)}', ${r.raciones || 2})" class="save-lock w-full text-left p-4 rounded-2xl border border-zinc-200 hover:border-zinc-900 bg-[#fcf8f5] flex justify-between items-center"><div class="min-w-0 pr-2"><p class="text-sm font-semibold truncate">${escHtml(r.nombre)}</p><p class="text-xs text-zinc-500">${r.tiempo_min || 20} min · ${r.raciones || 2} rac.</p></div><span class="text-sm font-bold bg-white px-2.5 py-1 rounded-xl border border-zinc-200">${formatEur(calcularCosteReceta(r))}</span></button>`).join(""); openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">${dia} · ${turno}</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-2">${list || '<p class="text-sm text-zinc-500 text-center py-4">Sin recetas.</p>'}</div>`); }
+    function openSelectRecetaForSlot(dia, turno) { const list = state.recetas.map(r => `<button onclick="assignMenuSlot('${dia}', '${turno}', '${escAttr(r.id)}', ${r.raciones || 2})" class="save-lock w-full text-left p-4 rounded-2xl border border-zinc-200 hover:border-zinc-900 bg-[#fcf8f5] flex justify-between items-center"><div class="min-w-0 pr-2"><p class="text-sm font-semibold truncate">${state.favRecetas[r.id] ? '❤️ ' : ''}${escHtml(r.nombre)}</p><p class="text-xs text-zinc-500">${r.tiempo_min || 20} min · ${r.raciones || 2} rac.</p></div><span class="text-sm font-bold bg-white px-2.5 py-1 rounded-xl border border-zinc-200">${formatEur(calcularCosteReceta(r))}</span></button>`).join(""); openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">${dia} · ${turno}</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-2">${list || '<p class="text-sm text-zinc-500 text-center py-4">Sin recetas.</p>'}</div>`); }
     async function assignMenuSlot(dia, turno, id, rac) { state.menu = state.menu.filter(m => !(m.dia === dia && m.turno === turno)); state.menu.push({ dia, turno, receta_id: id, raciones: rac }); saveCache(); closeModal(); renderAll(); await apiPost({ action: "save_menu", items: state.menu }); showToast(`Añadido al ${dia}`); }
     async function removeMenuSlot(dia, turno) { const rem = state.menu.find(m => m.dia === dia && m.turno === turno); state.menu = state.menu.filter(m => !(m.dia === dia && m.turno === turno)); saveCache(); renderAll(); await apiPost({ action: "save_menu", items: state.menu }); if (rem) showToast("Quitado", async () => { state.menu.push(rem); saveCache(); renderAll(); await apiPost({ action: "save_menu", items: state.menu }); }); }
     let deckIndex = 0; function openDeckModal() { if (!state.recetas.length) return alert("Añade recetas"); deckIndex = 0; renderDeckCard(); }
@@ -755,18 +849,58 @@
 
     function parseTags(s) { return String(s || "").split(",").map(t => t.trim()).filter(Boolean); }
     function setRecetaFilter(f) { state.recetaFilter = f; renderRecetas(); }
-    function renderRecetas() { const dTags = new Set(); state.recetas.forEach(r => parseTags(r.etiquetas).forEach(t => dTags.add(t))); document.getElementById("recetasFilterChips").innerHTML = [...FILTROS_RECETAS_BASE, ...Array.from(dTags).slice(0, 8)].map(f => `<button type="button" onclick="setRecetaFilter('${escAttr(f)}')" class="shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border ${state.recetaFilter === f ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-700 border-zinc-200"}">${escHtml(f)}</button>`).join(""); const q = (document.getElementById("searchReceta").value || "").toLowerCase(); const filt = state.recetas.filter(r => { if (!r.nombre.toLowerCase().includes(q) && !String(r.etiquetas || "").toLowerCase().includes(q)) return false; if (state.recetaFilter === "Todas") return true; if (state.recetaFilter === "≤ 20 min") return (Number(r.tiempo_min) || 20) <= 20; if (["Comida", "Cena", "Desayuno"].includes(state.recetaFilter)) return String(r.categoria || "Comida") === state.recetaFilter; return parseTags(r.etiquetas).includes(state.recetaFilter); }); document.getElementById("recetasList").innerHTML = filt.map(r => { const tags = parseTags(r.etiquetas).slice(0, 3); return `<div onclick="openRecetaDetail('${escAttr(r.id)}')" class="glass rounded-3xl p-4 flex items-center justify-between gap-3 cursor-pointer"><div class="flex items-center gap-3 min-w-0">${r.imagen_url ? `<img src="${escHtml(r.imagen_url)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-14 h-14 rounded-2xl object-cover bg-zinc-100 shrink-0">` : ""}<div class="min-w-0"><h3 class="text-base font-bold truncate">${escHtml(r.nombre)}</h3><p class="text-xs text-zinc-500 mt-0.5">${escHtml(r.categoria || "Comida")} · ${r.tiempo_min || 20} min · ${r.raciones || 2} rac.</p>${tags.length ? `<div class="flex flex-wrap gap-1 mt-1.5">${tags.map(t => `<span class="px-2 py-0.5 rounded-md bg-zinc-100 text-xs font-semibold text-zinc-600">${escHtml(t)}</span>`).join("")}</div>` : ""}</div></div><div class="text-right shrink-0"><span class="text-base font-bold block">${formatEur(calcularCosteReceta(r))}</span><span class="text-xs text-zinc-400">est.</span></div></div>`; }).join("") || `<p class="text-sm text-zinc-500 text-center py-6 md:col-span-2">Sin recetas.</p>`; }
+    function renderRecetas() {
+      const dTags = new Set();
+      state.recetas.forEach(r => parseTags(r.etiquetas).forEach(t => dTags.add(t)));
+      document.getElementById("recetasFilterChips").innerHTML = [...FILTROS_RECETAS_BASE, ...Array.from(dTags).slice(0, 8)].map(f => `<button type="button" onclick="setRecetaFilter('${escAttr(f)}')" class="shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border ${state.recetaFilter === f ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-700 border-zinc-200"}">${f === "Favoritas" ? "❤️ Favoritas" : escHtml(f)}</button>`).join("");
+      const q = (document.getElementById("searchReceta").value || "").toLowerCase();
+      const filt = state.recetas.filter(r => {
+        if (!r.nombre.toLowerCase().includes(q) && !String(r.etiquetas || "").toLowerCase().includes(q)) return false;
+        if (state.recetaFilter === "Todas") return true;
+        if (state.recetaFilter === "Favoritas") return !!state.favRecetas[r.id];
+        if (state.recetaFilter === "≤ 20 min") return (Number(r.tiempo_min) || 20) <= 20;
+        if (["Comida", "Cena", "Desayuno"].includes(state.recetaFilter)) return String(r.categoria || "Comida") === state.recetaFilter;
+        return parseTags(r.etiquetas).includes(state.recetaFilter);
+      });
+      document.getElementById("recetasList").innerHTML = filt.map(r => {
+        const tags = parseTags(r.etiquetas).slice(0, 3);
+        const total = calcularCosteReceta(r);
+        const porRac = total / (Number(r.raciones) || 2);
+        const esFav = !!state.favRecetas[r.id];
+        return `<div onclick="openRecetaDetail('${escAttr(r.id)}')" class="glass rounded-3xl p-4 flex items-center justify-between gap-3 cursor-pointer">
+          <div class="flex items-center gap-3 min-w-0">
+            ${r.imagen_url ? `<img src="${escHtml(r.imagen_url)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-14 h-14 rounded-2xl object-cover bg-zinc-100 shrink-0">` : ""}
+            <div class="min-w-0">
+              <h3 class="text-base font-bold truncate">${escHtml(r.nombre)}</h3>
+              <p class="text-xs text-zinc-500 mt-0.5">${escHtml(r.categoria || "Comida")} · ${r.tiempo_min || 20} min · ${r.raciones || 2} rac.</p>
+              ${tags.length ? `<div class="flex flex-wrap gap-1 mt-1.5">${tags.map(t => `<span class="px-2 py-0.5 rounded-md bg-zinc-100 text-xs font-semibold text-zinc-600">${escHtml(t)}</span>`).join("")}</div>` : ""}
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <div class="text-right">
+              <span class="text-base font-bold block">${formatEur(total)}</span>
+              <span class="text-xs text-zinc-500 block">${formatEur(porRac)}/rac.</span>
+            </div>
+            <button type="button" onclick="toggleFavReceta(event, '${escAttr(r.id)}')" class="w-9 h-9 rounded-xl bg-zinc-900/5 flex items-center justify-center text-base">${esFav ? '❤️' : '🤍'}</button>
+          </div>
+        </div>`;
+      }).join("") || `<p class="text-sm text-zinc-500 text-center py-6 md:col-span-2">Sin recetas.</p>`;
+    }
+
     function openRecetaDetail(id, customRac = null) {
       const r = state.recetas.find(x => String(x.id) === String(id)); if (!r) return;
       const base = Number(r.raciones) || 2, act = customRac || base, factor = act / base, tags = parseTags(r.etiquetas);
+      const total = calcularCosteReceta(r, act);
+      const porRac = total / act;
+      const esFav = !!state.favRecetas[r.id];
       const ings = (r.ingredientes || []).map(i => `<li class="flex justify-between py-2.5 border-b border-zinc-100 text-sm"><span class="font-medium">${state.enCasa[i.ing_id] ? '✅ ' : ''}${escHtml(i.nombre)}</span><span class="text-zinc-500">${+(Number(i.cantidad) * factor).toFixed(2)} ${escHtml(i.unidad || "ud")}</span></li>`).join("");
       const pasos = String(r.pasos || "").split("\n").filter(Boolean).map(p => `<p class="text-sm bg-[#fcf8f5] p-3.5 rounded-2xl border border-zinc-200">${escHtml(p)}</p>`).join("");
       openModal(
-        `<div class="flex items-start justify-between gap-2 px-5 py-4 border-b border-zinc-100 shrink-0"><div class="min-w-0"><span class="text-xs text-zinc-400 uppercase">${escHtml(r.categoria || "Receta")} · ${r.tiempo_min || 20} min</span><h2 class="text-lg font-bold truncate">${escHtml(r.nombre)}</h2></div><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl shrink-0">Cerrar</button></div>`,
+        `<div class="flex items-start justify-between gap-2 px-5 py-4 border-b border-zinc-100 shrink-0"><div class="min-w-0"><span class="text-xs text-zinc-400 uppercase">${escHtml(r.categoria || "Receta")} · ${r.tiempo_min || 20} min</span><h2 class="text-lg font-bold truncate">${escHtml(r.nombre)}</h2></div><div class="flex items-center gap-1.5 shrink-0"><button type="button" onclick="toggleFavReceta(event, '${escAttr(r.id)}'); openRecetaDetail('${escAttr(r.id)}', ${act})" class="w-9 h-9 rounded-xl bg-zinc-100 text-base">${esFav ? '❤️' : '🤍'}</button><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div></div>`,
         `<div class="p-5 overflow-y-auto space-y-4">
           ${tags.length ? `<div class="flex flex-wrap gap-1.5">${tags.map(t => `<span class="px-2.5 py-1 rounded-full bg-zinc-100 text-xs font-semibold">${escHtml(t)}</span>`).join("")}</div>` : ""}
           ${r.imagen_url ? `<img src="${escHtml(r.imagen_url)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-full h-44 object-cover rounded-3xl bg-zinc-100">` : ""}
-          <div class="flex items-center justify-between bg-[#fcf8f5] border border-zinc-200 rounded-2xl p-3"><div class="flex items-center gap-2"><span class="text-sm text-zinc-600">Raciones:</span>${[1, 2, 4].map(n => `<button onclick="openRecetaDetail('${escAttr(r.id)}', ${n})" class="w-9 h-9 rounded-xl text-sm font-semibold ${act === n ? 'bg-zinc-900 text-white' : 'bg-white border border-zinc-200'}">${n}</button>`).join("")}</div><span class="text-base font-bold">${formatEur(calcularCosteReceta(r, act))}</span></div>
+          <div class="flex items-center justify-between bg-[#fcf8f5] border border-zinc-200 rounded-2xl p-3"><div class="flex items-center gap-2"><span class="text-sm text-zinc-600">Raciones:</span>${[1, 2, 4].map(n => `<button onclick="openRecetaDetail('${escAttr(r.id)}', ${n})" class="w-9 h-9 rounded-xl text-sm font-semibold ${act === n ? 'bg-zinc-900 text-white' : 'bg-white border border-zinc-200'}">${n}</button>`).join("")}</div><div class="text-right"><span class="text-base font-bold block">${formatEur(total)}</span><span class="text-xs text-zinc-500 block">${formatEur(porRac)}/rac.</span></div></div>
           <div class="grid grid-cols-2 gap-2">
             <button type="button" onclick="closeModal(); openCookMode('${escAttr(r.id)}', ${act})" class="py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">👨‍🍳 Modo cocina</button>
             <button type="button" onclick="heCocinadoReceta('${escAttr(r.id)}')" class="py-3 rounded-2xl bg-emerald-600 text-white text-sm font-semibold">✓ He cocinado</button>
@@ -800,8 +934,39 @@
     function repetirCompraHistorial(id) { const h = state.historialCompras.find(x => String(x.id) === String(id)); if (!h) return; const snap = safeJsonParse(h.items_json, {}); if (snap.extrasCompra) Object.entries(snap.extrasCompra).forEach(([ingId, supObj]) => { if (!state.extrasCompra[ingId] || typeof state.extrasCompra[ingId] !== "object") state.extrasCompra[ingId] = {}; if (typeof supObj === "object") Object.entries(supObj).forEach(([sup, q]) => { state.extrasCompra[ingId][sup] = (Number(state.extrasCompra[ingId][sup]) || 0) + (Number(q) || 0); }); }); if (Array.isArray(snap.libresCompra)) snap.libresCompra.forEach(l => { const ex = state.libresCompra.find(x => x.nombre.toLowerCase() === String(l.nombre || "").toLowerCase()); if (ex) ex.qty += Number(l.qty) || 1; else state.libresCompra.push({ id: "lib_" + Date.now() + Math.floor(Math.random() * 999), nombre: l.nombre, qty: Number(l.qty) || 1 }); }); saveExtras(); saveLibres(); closeModal(); renderCompra(); renderPrecios(); showToast("Añadidos"); }
     async function borrarHistorialCompra(id) { if (!confirm("¿Eliminar?")) return; const res = await apiPost({ action: "delete_historial_compra", id }); if (res && res.ok) { await loadAllData(); openHistorialComprasModal(); } }
 
-    async function toggleSuperMode(act) { state.superMode = act; const ov = document.getElementById("superModeOverlay"); if (act) { ov.classList.remove("hidden"); renderSuperMode(); if ("wakeLock" in navigator) { try { wakeLock = await navigator.wakeLock.request("screen"); } catch {} } } else { ov.classList.add("hidden"); if (wakeLock) { try { await wakeLock.release(); } catch {} wakeLock = null; } } }
-    function renderSuperMode() { if (!state.superMode) return; const { items, libres } = buildCompraData(), todos = [...items, ...libres]; document.getElementById("superModeStatus").textContent = `${todos.filter(x => !!state.checkedIds[x.key]).length}/${todos.length} tachados`; document.getElementById("superModeList").innerHTML = todos.map(it => { const ch = !!state.checkedIds[it.key], nota = state.notasCompra[it.key] || ""; return `<button type="button" onclick="toggleCheckItem('${escAttr(it.key)}')" class="w-full text-left glass rounded-3xl p-4 flex items-center gap-4 ${ch ? 'opacity-45' : ''}"><div class="w-9 h-9 rounded-xl border-2 flex items-center justify-center shrink-0 text-base font-bold ${ch ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-zinc-300 bg-white'}">${ch ? '✓' : ''}</div><div class="min-w-0 flex-1"><p class="text-base font-semibold truncate ${ch ? 'line-through text-zinc-400' : ''}">${escHtml(it.nombre)}</p><p class="text-sm text-zinc-500">${it.esLibre ? it.qty + ' ud.' : it.envases + ' env.'} · ${detectarSeccion(it.nombre)}${nota ? ` · 📝 ${escHtml(nota)}` : ''}</p></div></button>`; }).join("") || `<p class="text-base text-zinc-500 text-center py-12">Cesta vacía.</p>`; }
+    function toggleSuperLock() {
+      state.superLocked = !state.superLocked;
+      const btn = document.getElementById("btnSuperLock");
+      if (btn) {
+        btn.textContent = state.superLocked ? "🔒" : "🔓";
+        btn.className = state.superLocked
+          ? "w-10 h-10 rounded-xl bg-zinc-900 text-white text-base font-semibold flex items-center justify-center"
+          : "w-10 h-10 rounded-xl bg-zinc-200/80 text-zinc-800 text-base font-semibold flex items-center justify-center";
+      }
+      showToast(state.superLocked ? "Bloqueo activado (solo lectura)" : "Desbloqueado");
+    }
+
+    async function toggleSuperMode(act) { state.superMode = act; const ov = document.getElementById("superModeOverlay"); if (act) { ov.classList.remove("hidden"); renderSuperMode(); if ("wakeLock" in navigator) { try { wakeLock = await navigator.wakeLock.request("screen"); } catch {} } } else { ov.classList.add("hidden"); state.superLocked = false; if (wakeLock) { try { await wakeLock.release(); } catch {} wakeLock = null; } } }
+    function renderSuperMode() {
+      if (!state.superMode) return;
+      const { items, libres } = buildCompraData(), todos = [...items, ...libres];
+      const inTodo = state.compraMode === "todo" && state.focusSuper;
+      let sumTachado = 0, sumPend = 0;
+      items.forEach(it => {
+        const pr = inTodo ? (getPriceInSuper(it.p, state.focusSuper) || 0) : it.assignedPrice;
+        const sub = pr * it.envases;
+        if (state.checkedIds[it.key]) sumTachado += sub;
+        else sumPend += sub;
+      });
+      document.getElementById("superCajaTachado").textContent = formatEur(sumTachado);
+      document.getElementById("superCajaPendiente").textContent = formatEur(sumPend);
+      document.getElementById("superModeStatus").textContent = `${todos.filter(x => !!state.checkedIds[x.key]).length}/${todos.length} tachados`;
+      document.getElementById("superModeList").innerHTML = todos.map(it => {
+        const ch = !!state.checkedIds[it.key], nota = state.notasCompra[it.key] || "";
+        return `<button type="button" onclick="if(!state.superLocked) toggleCheckItem('${escAttr(it.key)}')" class="w-full text-left glass rounded-3xl p-4 flex items-center gap-4 ${ch ? 'opacity-45' : ''}"><div class="w-9 h-9 rounded-xl border-2 flex items-center justify-center shrink-0 text-base font-bold ${ch ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-zinc-300 bg-white'}">${ch ? '✓' : ''}</div><div class="min-w-0 flex-1"><p class="text-base font-semibold truncate ${ch ? 'line-through text-zinc-400' : ''}">${escHtml(it.nombre)}</p><p class="text-sm text-zinc-500">${it.esLibre ? it.qty + ' ud.' : it.envases + ' env.'} · ${detectarSeccion(it.nombre)}${nota ? ` · 📝 ${escHtml(nota)}` : ''}</p></div></button>`;
+      }).join("") || `<p class="text-base text-zinc-500 text-center py-12">Cesta vacía.</p>`;
+    }
+
     function editItemNote(e, key, nombre) { e.stopPropagation(); const n = prompt(`Nota para "${nombre}":`, state.notasCompra[key] || ""); if (n === null) return; if (n.trim()) state.notasCompra[key] = n.trim(); else delete state.notasCompra[key]; saveNotas(); renderCompra(); }
     function setCompraMode(m) { state.compraMode = m; localStorage.setItem("pickle_compra_mode", m); applyCompraModeButtons(); renderCompra(); }
     function toggleFocusSuper(s) { if (state.compraMode !== "todo") setCompraMode("todo"); state.focusSuper = state.focusSuper === s ? "" : s; localStorage.setItem("pickle_focus_super", state.focusSuper); renderCompra(); }
@@ -830,7 +995,26 @@
       return { items, libres: state.libresCompra.map(l => ({ ...l, key: l.id, esLibre: true })) };
     }
 
-    async function copiarListaCompra() { const { items, libres } = buildCompraData(); if (!items.length && !libres.length) return showToast("Vacía"); let t = "🛒 *Lista*\n"; items.forEach(x => t += `- ${x.nombre} x${x.envases}\n`); libres.forEach(l => t += `- ${l.nombre} x${l.qty}\n`); try { await navigator.clipboard.writeText(t.trim()); showToast("Copiada"); } catch {} }
+    async function copiarListaCompra() {
+      const { items, libres } = buildCompraData();
+      if (!items.length && !libres.length) return showToast("Cesta vacía");
+      const { estimado } = getCompraTotalsResumen();
+      const todos = [...items, ...libres];
+      let t = "🛒 *LISTA DE LA COMPRA*\n";
+      ORDEN_PASILLOS.forEach(sec => {
+        const grp = todos.filter(it => detectarSeccion(it.nombre) === sec && !state.checkedIds[it.key]);
+        if (!grp.length) return;
+        t += `\n${EMOJI_PASILLO[sec] || "•"} *${sec}*\n`;
+        grp.forEach(it => {
+          const cant = it.esLibre ? `${it.qty} ud.` : `${it.envases} env.`;
+          const sup = (!it.esLibre && it.assignedSuper) ? ` (${it.assignedSuper})` : "";
+          t += `• ${it.nombre} — ${cant}${sup}\n`;
+        });
+      });
+      if (estimado > 0) t += `\n*Total estimado:* ${formatEur(estimado)}`;
+      try { await navigator.clipboard.writeText(t.trim()); showToast("Lista copiada para WhatsApp"); } catch { showToast("No se pudo copiar"); }
+    }
+
     function openAddCompraModal() { openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><div><h2 class="text-lg font-bold text-zinc-900">Añadir a la compra</h2><p class="text-xs text-zinc-500">Elige el más barato o un artículo libre</p></div><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Listo</button></div>`, `<div class="p-5 overflow-y-auto space-y-3"><input id="searchAddCompra" type="text" oninput="renderAddCompraList()" placeholder="Buscar o escribir libre..." class="w-full border border-zinc-200 bg-[#fcf8f5] rounded-2xl px-4 py-3 text-sm"><div id="addCompraList" class="space-y-2.5"></div></div>`); renderAddCompraList(); setTimeout(() => document.getElementById("searchAddCompra")?.focus(), 80); }
     function renderAddCompraList() { const box = document.getElementById("addCompraList"); if (!box) return; const raw = (document.getElementById("searchAddCompra")?.value || "").trim(), q = raw.toLowerCase(); const libre = raw.length >= 2 ? `<button type="button" onclick="addLibreCompra('${escAttr(raw)}')" class="w-full flex items-center justify-between p-3.5 rounded-2xl border border-dashed border-zinc-400 bg-[#fcf8f5] text-left"><span class="text-sm font-semibold truncate">Añadir «${escHtml(raw)}»</span><span class="px-3 py-1.5 rounded-xl bg-zinc-900 text-white text-xs font-semibold">+ Libre</span></button>` : ""; const list = state.ingredientes.filter(i => i.nombre.toLowerCase().includes(q)).map(ing => { const p = getPrecioObj(ing.id), best = getSuperPackInfo(p), tSup = state.focusSuper || (best ? best.sup : "auto"), tPrice = state.focusSuper ? (getPriceInSuper(p, state.focusSuper) || (best ? best.val : 0)) : (best ? best.val : 0), img = getBestImage(p, ing.id, SUPERS.includes(tSup) ? tSup : null), qty = getExtraQtyTotal(ing.id); return `<div class="flex items-center justify-between gap-3 p-3 rounded-2xl border border-zinc-200 bg-white"><div class="flex items-center gap-3 min-w-0">${img ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-12 h-12 object-contain rounded-xl bg-[#fcf8f5] p-0.5 shrink-0">` : ""}<div class="min-w-0"><p class="text-sm font-semibold truncate">${escHtml(ing.nombre)}</p><p class="text-xs text-zinc-500">${tPrice > 0 ? `<b>${formatEur(tPrice)}</b> · ${SUPERS.includes(tSup) ? tSup : "Sin datos"}` : 'Sin precio'}</p></div></div><div class="flex items-center gap-1.5 shrink-0">${qty > 0 ? `<button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(getExtraSupersLabel(ing.id)[0]?.[0] || tSup)}', -1)" class="w-9 h-9 rounded-xl bg-[#fcf8f5] border border-zinc-200 text-base font-bold">-</button><span class="text-sm font-bold w-5 text-center">${qty}</span>` : ''}<button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(tSup)}', 1)" class="w-9 h-9 rounded-xl bg-zinc-900 text-white text-base font-bold">+</button></div></div>`; }).join(""); box.innerHTML = libre + (list || (!libre ? `<p class="text-sm text-zinc-400 text-center py-6">Sin coincidencias.</p>` : "")); }
     function addLibreCompra(nombre) { const clean = String(nombre || "").trim(); if (!clean) return; const ex = state.libresCompra.find(x => x.nombre.toLowerCase() === clean.toLowerCase()); if (ex) ex.qty++; else state.libresCompra.push({ id: "lib_" + Date.now() + Math.floor(Math.random() * 99), nombre: clean, qty: 1 }); saveLibres(); const inp = document.getElementById("searchAddCompra"); if (inp) inp.value = ""; renderCompra(); renderAddCompraList(); }
@@ -904,7 +1088,26 @@
       showToast(pasarCasa ? "Limpiados y guardados «En casa»" : "Tachados eliminados");
     }
 
-    function vaciarCesta() { if (!confirm("¿Vaciar toda la cesta?")) return; state.extrasCompra = {}; state.libresCompra = []; state.checkedIds = {}; localStorage.setItem("pickle_extras_compra", "{}"); localStorage.setItem("pickle_libres_compra", "[]"); localStorage.setItem("pickle_checked", "{}"); saveExtras(); renderCompra(); renderPrecios(); showToast("Cesta vaciada"); }
+    function vaciarCesta() {
+      if (!confirm("¿Vaciar toda la cesta?")) return;
+      const bkExtras = JSON.parse(JSON.stringify(state.extrasCompra));
+      const bkLibres = JSON.parse(JSON.stringify(state.libresCompra));
+      const bkChecked = JSON.parse(JSON.stringify(state.checkedIds));
+      state.extrasCompra = {}; state.libresCompra = []; state.checkedIds = {};
+      localStorage.setItem("pickle_extras_compra", "{}");
+      localStorage.setItem("pickle_libres_compra", "[]");
+      localStorage.setItem("pickle_checked", "{}");
+      saveExtras(); renderCompra(); renderPrecios();
+      showToast("Cesta vaciada", () => {
+        state.extrasCompra = bkExtras;
+        state.libresCompra = bkLibres;
+        state.checkedIds = bkChecked;
+        localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra));
+        localStorage.setItem("pickle_libres_compra", JSON.stringify(state.libresCompra));
+        localStorage.setItem("pickle_checked", JSON.stringify(state.checkedIds));
+        saveExtras(); renderCompra(); renderPrecios();
+      });
+    }
 
     function togglePrecioView() { state.precioView = state.precioView === "cards" ? "compact" : "cards"; localStorage.setItem("pickle_precio_view", state.precioView); updateDensityButton(); renderPrecios(); }
     function updateDensityButton() { const b = document.getElementById("btnPrecioDensity"); if (b) b.textContent = state.precioView === "compact" ? "▦" : "☰"; }
@@ -934,12 +1137,13 @@
       listEl.innerHTML = filt.map(ing => {
         const p = getPrecioObj(ing.id), best = getSuperPackInfo(p), img = getBestImage(p, ing.id), cands = state.candidatos.filter(c => String(c.id_ingrediente) === String(ing.id)), g = p ? p.mas_barato_kg_l : "", tit = p ? parseTitulosDetalle(p.producto_detectado) : {}, qE = getExtraQtyTotal(ing.id), defS = best ? best.sup : "auto", fr = p ? getDaysAgoLabel(p.ultima_actualizacion) : null, frH = fr ? ` · <span class="${fr.stale ? 'text-zinc-900 font-semibold' : 'text-zinc-400'}">${fr.label}</span>` : "";
         const tengo = !!state.enCasa[ing.id];
+        const empate = esEmpateTecnico(p) ? `<span class="px-2 py-0.5 rounded-full bg-zinc-100 border border-zinc-200 text-zinc-700 text-[11px] font-semibold whitespace-nowrap">≈ Empate</span>` : "";
         const ofMatch = getOfertaActivaParaIng(ing.nombre);
         const ofBadge = ofMatch ? `<button type="button" onclick="event.stopPropagation(); openOfertaDetalleModal('${escAttr(ofMatch.id)}')" class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold whitespace-nowrap">🏷️ ${ofMatch.pct ? `-${ofMatch.pct}%` : escHtml(ofMatch.tipo)} · ${escHtml(ofMatch.supermercado)}</button>` : "";
         const casaBtn = `<button type="button" onclick="toggleEnCasa(event, '${escAttr(ing.id)}')" class="h-9 px-2.5 rounded-xl text-xs font-semibold border ${tengo ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-zinc-600 border-zinc-200'}">${tengo ? '✓ Casa' : 'Casa'}</button>`;
         const cCtrl = qE > 0 ? `<div class="flex items-center gap-0.5 bg-zinc-900 text-white rounded-xl h-9 px-1"><button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(getExtraSupersLabel(ing.id)[0]?.[0] || defS)}', -1)" class="w-7 h-7 flex items-center justify-center text-sm font-bold">-</button><span class="text-sm font-bold min-w-[16px] text-center">${qE}</span><button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(getExtraSupersLabel(ing.id)[0]?.[0] || defS)}', 1)" class="w-7 h-7 flex items-center justify-center text-sm font-bold">+</button></div>` : `<button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(defS)}', 1)" class="h-9 px-3 rounded-xl text-sm font-bold bg-zinc-900/10 text-zinc-900">+</button>`;
-        if (isC) return `<div class="glass rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2"><div onclick="openProductoZoom('${escAttr(ing.id)}', '${escAttr(g && g !== 'Sin datos' ? g : 'Mercadona')}')" class="flex items-center gap-3 min-w-0 cursor-pointer flex-1">${img ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-12 h-12 object-contain rounded-xl bg-white border p-0.5 shrink-0">` : ""}<div class="min-w-0 flex-1"><div class="flex items-center gap-1.5 flex-wrap"><p class="text-sm font-bold truncate">${escHtml(ing.nombre)}</p>${ofBadge}</div><p class="text-xs text-zinc-500 truncate">${p && best ? `<b class="text-emerald-700">${g}</b> · ${formatEur(best.val)}${frH}` : 'Sin datos'}</p></div></div><div class="flex items-center gap-1.5 shrink-0">${casaBtn}${cCtrl}</div></div>`;
-        return `<div class="glass rounded-3xl p-4 space-y-3"><div class="flex justify-between items-start gap-2"><div onclick="openProductoZoom('${escAttr(ing.id)}', '${escAttr(g && g !== 'Sin datos' ? g : 'Mercadona')}')" class="flex items-center gap-3 min-w-0 cursor-pointer flex-1"><div class="w-14 h-14 rounded-2xl bg-white border flex items-center justify-center p-0.5 shrink-0 overflow-hidden">${img ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-full h-full object-contain">` : "🛒"}</div><div class="min-w-0"><h3 class="text-base font-bold leading-snug line-clamp-2">${escHtml(ing.nombre)}</h3><span class="text-xs text-zinc-500 block mt-0.5">${p ? `Mejor €/kg·L: <b class="text-emerald-700">${g}</b>${frH}` : 'Pendiente'}</span>${ofBadge ? `<div class="mt-1">${ofBadge}</div>` : ""}</div></div><button onclick="openCandidatosModal('${escAttr(ing.id)}', '${escAttr(ing.nombre)}')" class="h-9 text-xs font-semibold px-3 rounded-xl bg-zinc-900/5 shrink-0">Ajustar${cands.length ? ` (${cands.length})` : ''}</button></div><div class="flex items-center justify-end gap-2">${casaBtn}${cCtrl}</div>${p ? `<div class="grid grid-cols-3 gap-2 text-center">${cardS(ing.id, "Mercadona", p.img_mercadona, p.precio_mercadona, p.ref_mercadona, extraerFormato(tit.Mercadona), g === "Mercadona")}${cardS(ing.id, "Alcampo", p.img_alcampo, p.precio_alcampo, p.ref_alcampo, extraerFormato(tit.Alcampo), g === "Alcampo")}${cardS(ing.id, "Ahorramás", p.img_ahorramas, p.precio_ahorramas, p.ref_ahorramas, extraerFormato(tit["Ahorramás"]), g === "Ahorramás")}</div>` : ""}</div>`;
+        if (isC) return `<div class="glass rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2"><div onclick="openProductoZoom('${escAttr(ing.id)}', '${escAttr(g && g !== 'Sin datos' ? g : 'Mercadona')}')" class="flex items-center gap-3 min-w-0 cursor-pointer flex-1">${img ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-12 h-12 object-contain rounded-xl bg-white border p-0.5 shrink-0">` : ""}<div class="min-w-0 flex-1"><div class="flex items-center gap-1.5 flex-wrap"><p class="text-sm font-bold truncate">${escHtml(ing.nombre)}</p>${ofBadge}${empate}</div><p class="text-xs text-zinc-500 truncate">${p && best ? `<b class="text-emerald-700">${g}</b> · ${formatEur(best.val)}${frH}` : 'Sin datos'}</p></div></div><div class="flex items-center gap-1.5 shrink-0">${casaBtn}${cCtrl}</div></div>`;
+        return `<div class="glass rounded-3xl p-4 space-y-3"><div class="flex justify-between items-start gap-2"><div onclick="openProductoZoom('${escAttr(ing.id)}', '${escAttr(g && g !== 'Sin datos' ? g : 'Mercadona')}')" class="flex items-center gap-3 min-w-0 cursor-pointer flex-1"><div class="w-14 h-14 rounded-2xl bg-white border flex items-center justify-center p-0.5 shrink-0 overflow-hidden">${img ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-full h-full object-contain">` : "🛒"}</div><div class="min-w-0"><h3 class="text-base font-bold leading-snug line-clamp-2">${escHtml(ing.nombre)}</h3><span class="text-xs text-zinc-500 block mt-0.5">${p ? `Mejor €/kg·L: <b class="text-emerald-700">${g}</b>${frH}` : 'Pendiente'}</span>${(ofBadge || empate) ? `<div class="flex flex-wrap gap-1 mt-1">${ofBadge}${empate}</div>` : ""}</div></div><button onclick="openCandidatosModal('${escAttr(ing.id)}', '${escAttr(ing.nombre)}')" class="h-9 text-xs font-semibold px-3 rounded-xl bg-zinc-900/5 shrink-0">Ajustar${cands.length ? ` (${cands.length})` : ''}</button></div><div class="flex items-center justify-end gap-2">${casaBtn}${cCtrl}</div>${p ? `<div class="grid grid-cols-3 gap-2 text-center">${cardS(ing.id, "Mercadona", p.img_mercadona, p.precio_mercadona, p.ref_mercadona, extraerFormato(tit.Mercadona), g === "Mercadona")}${cardS(ing.id, "Alcampo", p.img_alcampo, p.precio_alcampo, p.ref_alcampo, extraerFormato(tit.Alcampo), g === "Alcampo")}${cardS(ing.id, "Ahorramás", p.img_ahorramas, p.precio_ahorramas, p.ref_ahorramas, extraerFormato(tit["Ahorramás"]), g === "Ahorramás")}</div>` : ""}</div>`;
       }).join("") || `<p class="text-sm text-zinc-500 text-center py-8 md:col-span-2">Sin productos.</p>`;
     }
 
