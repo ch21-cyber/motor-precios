@@ -85,6 +85,20 @@ def normalizar_texto(texto):
     )
 
 
+def es_producto_al_peso_o_corte(titulo, texto=""):
+    blob = f"{titulo} {texto}".lower()
+    patrones = (
+        r"\bal\s+corte\b",
+        r"\ba\s+peso\b",
+        r"\bpeso\s+variable\b",
+        r"\bseg[uú]n\s+(?:peso|corte)\b",
+        r"\bpieza\s+\d+\s*(?:g|kg)\s*aprox",
+        r"\b\d+[.,]?\d*\s*(?:kg|g)\s*aprox\b",
+        r"\bgranel\b",
+    )
+    return any(re.search(p, blob, re.I) for p in patrones)
+
+
 def es_texto_basura_promo(texto):
     t_norm = normalizar_texto(texto)
     if len(t_norm) < 4 or len(t_norm) > 150:
@@ -593,7 +607,7 @@ def consultar_url_fija(page, url):
     return extraer_ficha_html(page.content(), url.strip())
 
 
-# ================= SOLO BAJADAS VERIFICADAS Y PROMOS REALES =================
+# ================= SOLO BAJADAS VERIFICADAS (SIN PESO/CORTE) =================
 
 def extraer_vigencia_y_antes_despues(texto, titulo=""):
     t = re.sub(r"\s+", " ", str(texto or "")).strip()
@@ -650,7 +664,7 @@ def extraer_vigencia_y_antes_despues(texto, titulo=""):
         precio_antes = round(precio_actual / (1 - (pct_num / 100.0)), 2)
 
     ts_low = t_sin_raza.lower()
-    es_al_corte = "al corte" in tit_low or "al corte" in ts_low
+    es_al_corte = es_producto_al_peso_o_corte(tit_low, ts_low)
 
     if re.search(r"(2[ªa]\s*unidad|segunda\s+unidad)", ts_low):
         tipo = "Promo 2ª ud."
@@ -682,7 +696,7 @@ def extraer_nombre_tile_ahorramas(tile):
 
 
 def actualizar_ofertas_y_novedades(sheet, page):
-    """Guarda SOLO bajadas verificadas (antes > actual) y promos medibles (2ª ud., 3×2, 2×1)."""
+    """Guarda SOLO bajadas verificadas (antes > actual) y promos medibles, excluyendo peso/corte."""
     ws_of = obtener_o_crear_pestana(
         sheet,
         "Ofertas_Novedades",
@@ -698,7 +712,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
         if tipo == "Descartar":
             return
         t_clean = re.sub(r"\s+", " ", str(titulo or "")).strip()
-        if es_texto_basura_promo(t_clean):
+        if es_texto_basura_promo(t_clean) or es_producto_al_peso_o_corte(t_clean, detalle):
             return
         key = (sup, tipo, normalizar_texto(t_clean)[:65])
         if key in vistas:
@@ -725,10 +739,10 @@ def actualizar_ofertas_y_novedades(sheet, page):
             wait_until="domcontentloaded",
             timeout=25000,
         )
-        page.wait_for_timeout(2800)
+        page.wait_for_timeout(3500)
         for _ in range(5):
             page.evaluate("window.scrollBy(0, 800)")
-            page.wait_for_timeout(650)
+            page.wait_for_timeout(700)
         soup = BeautifulSoup(page.content(), "html.parser")
         count_m = 0
         for card in soup.select("[data-test*='product'], .product-cell, article"):
@@ -737,11 +751,11 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 continue
             h_el = card.select_one("h4, h3, [data-test*='product-name'], .product-cell__info")
             nombre = re.sub(r"\s+", " ", h_el.get_text(" ", strip=True)).strip() if h_el else ""
-            if not nombre:
+            if not nombre or es_producto_al_peso_o_corte(nombre, txt):
                 continue
 
-            _, _, p_antes, p_act, pct, _ = extraer_vigencia_y_antes_despues(txt, nombre)
-            if not (p_antes and p_act and p_antes > p_act):
+            _, _, p_antes, p_act, pct, es_corte = extraer_vigencia_y_antes_despues(txt, nombre)
+            if es_corte or not (p_antes and p_act and p_antes > p_act):
                 continue
 
             pct_calc = pct or f"-{round(((p_antes - p_act) / p_antes) * 100)}%"
@@ -756,7 +770,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
     except Exception as e:
         print(f"⚠️ Error Playwright Mercadona bajadas: {e}")
 
-    # 2) Alcampo: solo productos con bajada real o promo cuantificable (2ª ud., 3×2, 2×1)
+    # 2) Alcampo: productos con bajada real o promo cuantificable en /promotions
     try:
         page.goto(
             "https://www.compraonline.alcampo.es/promotions?source=header%20button",
@@ -783,8 +797,8 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 continue
 
             card = a
-            for _ in range(5):
-                if card.parent and len(card.parent.get_text(strip=True)) < 500:
+            for _ in range(7):
+                if card.parent and len(card.parent.get_text(strip=True)) < 700:
                     card = card.parent
                 else:
                     break
@@ -798,11 +812,11 @@ def actualizar_ofertas_y_novedades(sheet, page):
             if not titulo or len(titulo) < 4:
                 h_el = card.select_one("h2, h3, [data-test*='title']")
                 titulo = h_el.get_text(strip=True) if h_el else ""
-            if not titulo:
+            if not titulo or es_producto_al_peso_o_corte(titulo, txt):
                 continue
 
-            tipo, f_fin, p_antes, p_act, pct, _ = extraer_vigencia_y_antes_despues(txt, titulo)
-            if tipo == "Descartar":
+            tipo, f_fin, p_antes, p_act, pct, es_corte = extraer_vigencia_y_antes_despues(txt, titulo)
+            if es_corte or tipo == "Descartar":
                 continue
 
             img = extraer_img_lazy(card, "https://www.compraonline.alcampo.es")
@@ -821,8 +835,8 @@ def actualizar_ofertas_y_novedades(sheet, page):
     except Exception as e:
         print(f"⚠️ Error leyendo Ofertas Alcampo: {e}")
 
-    # 3) Ahorramás: solo bajadas verificadas y promos cuantificables
-    for url_ah in ("https://www.ahorramas.com/ofertas/", "https://www.ahorramas.com/folletos/"):
+    # 3) Ahorramás: bajadas y promos medibles sin productos al peso/corte
+    for url_ah in ("https://www.ahorramas.com/ofertas/", "https://www.ahorramas.com/folletos/", "https://www.ahorramas.com/"):
         try:
             page.goto(url_ah, wait_until="domcontentloaded", timeout=25000)
             aceptar_cookies_si_existen(page)
@@ -841,10 +855,10 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 ):
                     continue
                 nombre_prod = extraer_nombre_tile_ahorramas(tile)
-                if not nombre_prod:
+                if not nombre_prod or es_producto_al_peso_o_corte(nombre_prod, txt):
                     continue
                 tipo, f_fin, p_antes, p_act, pct, es_al_corte = extraer_vigencia_y_antes_despues(txt, nombre_prod)
-                if tipo == "Descartar":
+                if es_al_corte or tipo == "Descartar":
                     continue
                 img = extraer_img_lazy(tile, "https://www.ahorramas.com")
                 a_el = tile.find("a", href=True)
@@ -854,8 +868,6 @@ def actualizar_ofertas_y_novedades(sheet, page):
                     det_partes.append(pct)
                 if p_antes and p_act and p_antes > p_act:
                     det_partes.append(f"Antes {p_antes:.2f} € → {p_act:.2f} €")
-                if es_al_corte:
-                    det_partes.append("Al corte (según peso)")
                 if not det_partes:
                     det_partes.append(tipo)
                 add_item("Ahorramás", tipo, nombre_prod, " · ".join(det_partes), f_fin, url_full, p_act or "", img)
@@ -867,7 +879,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
 
     ws_of.clear()
     ws_of.update(values=[OFERTAS_HEADERS] + filas_nuevas, range_name="A1")
-    print(f"🏷️ Guardadas {len(filas_nuevas)} bajadas/promos verificadas.")
+    print(f"🏷️ Guardadas {len(filas_nuevas)} bajadas/promos verificadas (sin peso/corte).")
 
 
 # ================= FLUJO PRINCIPAL =================
