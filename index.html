@@ -186,7 +186,7 @@
   </div>
 
   <script>
-    const APP_VERSION = "2.6.0";
+    const APP_VERSION = "2.7.0";
     const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
     const TURNOS = ["Comida", "Cena"];
     const SUPERS = ["Mercadona", "Alcampo", "Ahorramás"];
@@ -208,7 +208,7 @@
       focusSuper: localStorage.getItem("pickle_focus_super") || "",
       soloPendientes: localStorage.getItem("pickle_solo_pendientes") === "1",
       precioView: localStorage.getItem("pickle_precio_view") || "cards",
-      precioFilter: "Todos", recetaFilter: "Todas", ofertaSuperFilter: "Todos", ofertaTipoFilter: "Todos", ofertaSearch: "",
+      precioFilter: "Todos", recetaFilter: "Todas", ofertaSuperFilter: "Todos", ofertaTipoFilter: "Todos", ofertaSearch: "", ofertaSort: "fecha",
       activeTab: "menu", superMode: false, isSaving: false, zoomPromo: "none"
     };
 
@@ -283,6 +283,62 @@
       saveEnCasa();
       renderPrecios();
       showToast(state.enCasa[ingId] ? "Marcado: En casa" : "Quitado de En casa");
+    }
+
+    function heCocinadoReceta(id) {
+      const r = state.recetas.find(x => String(x.id) === String(id));
+      if (!r) return;
+      const quitados = [];
+      (r.ingredientes || []).forEach(it => {
+        if (state.enCasa[it.ing_id]) {
+          delete state.enCasa[it.ing_id];
+          quitados.push(it.ing_id);
+        }
+      });
+      if (!quitados.length) return showToast("Ningún ingrediente estaba marcado «En casa»");
+      saveEnCasa();
+      renderPrecios();
+      openRecetaDetail(id);
+      showToast(`Quitados ${quitados.length} de «En casa»`, () => {
+        quitados.forEach(qId => { state.enCasa[qId] = true; });
+        saveEnCasa();
+        renderPrecios();
+      });
+    }
+
+    function normalizarBase(s) {
+      return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\s]/g, " ").trim();
+    }
+
+    function extraerPctOferta(o) {
+      const blob = `${o.detalle || ""} ${o.titulo || ""}`;
+      const m = blob.match(/(\d{1,2})\s*%/);
+      if (m) return Number(m[1]);
+      if (o.tipo === "2×1") return 50;
+      if (o.tipo === "3×2") return 33;
+      if (o.tipo === "Promo 2ª ud.") return 25;
+      return 0;
+    }
+
+    function getOfertaActivaParaIng(ingNombre) {
+      if (!state.ofertasNovedades.length) return null;
+      const stop = new Set(["de", "la", "el", "en", "con", "sin", "para", "del", "las", "los"]);
+      const tokens = normalizarBase(ingNombre).split(/\s+/).filter(t => t.length >= 3 && !stop.has(t));
+      if (!tokens.length) return null;
+      let mejor = null, mejorScore = 0;
+      state.ofertasNovedades.forEach((o, idx) => {
+        const tit = normalizarBase(o.titulo || "");
+        let aciertos = 0;
+        tokens.forEach(tok => { if (tit.includes(tok)) aciertos++; });
+        const ratio = aciertos / tokens.length;
+        if ((tokens.length === 1 && aciertos === 1) || (tokens.length >= 2 && aciertos >= 2 && ratio >= 0.6)) {
+          if (ratio > mejorScore) {
+            mejorScore = ratio;
+            mejor = { id: o.id || idx, tipo: o.tipo || "Bajada", supermercado: o.supermercado || "", pct: extraerPctOferta(o) };
+          }
+        }
+      });
+      return mejor;
     }
 
     function detectarSeccion(nombre) {
@@ -451,7 +507,13 @@
         `<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><div><h2 class="text-lg font-bold text-zinc-900">Bajadas y Ofertas</h2><p class="text-xs text-zinc-500">Solo rebajas verificadas (sin peso/corte)</p></div><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`,
         `<div class="p-5 overflow-y-auto space-y-3.5">
           <div class="flex gap-2 flex-wrap">${superChips}</div>
-          <input id="ofertaSearchInput" type="text" value="${escHtml(state.ofertaSearch)}" oninput="state.ofertaSearch = this.value; renderOfertasBody()" placeholder="Buscar en bajadas y promos..." class="w-full border border-zinc-200 bg-[#fcf8f5] rounded-2xl px-4 py-2.5 text-sm focus:outline-none focus:border-zinc-900">
+          <div class="flex gap-2">
+            <input id="ofertaSearchInput" type="text" value="${escHtml(state.ofertaSearch)}" oninput="state.ofertaSearch = this.value; renderOfertasBody()" placeholder="Buscar..." class="flex-1 min-w-0 border border-zinc-200 bg-[#fcf8f5] rounded-2xl px-4 py-2.5 text-sm focus:outline-none focus:border-zinc-900">
+            <select onchange="state.ofertaSort = this.value; renderOfertasBody()" class="border border-zinc-200 bg-[#fcf8f5] rounded-2xl px-3 py-2.5 text-xs font-semibold text-zinc-800 shrink-0 focus:outline-none">
+              <option value="fecha" ${state.ofertaSort === "fecha" ? "selected" : ""}>Fecha</option>
+              <option value="descuento" ${state.ofertaSort === "descuento" ? "selected" : ""}>Mayor %</option>
+            </select>
+          </div>
           ${tipoChips}
           <div id="ofertasBodyContainer" class="space-y-4"></div>
         </div>`
@@ -469,7 +531,10 @@
         .filter(o => state.ofertaSuperFilter === "Todos" || String(o.supermercado) === state.ofertaSuperFilter)
         .filter(o => state.ofertaTipoFilter === "Todos" || String(o.tipo || "Bajada") === state.ofertaTipoFilter)
         .filter(o => !q || String(o.titulo || "").toLowerCase().includes(q) || String(o.detalle || "").toLowerCase().includes(q))
-        .sort((a, b) => parseFechaFinSort(a.fecha_fin) - parseFechaFinSort(b.fecha_fin));
+        .sort((a, b) => state.ofertaSort === "descuento"
+          ? (extraerPctOferta(b) - extraerPctOferta(a))
+          : (parseFechaFinSort(a.fecha_fin) - parseFechaFinSort(b.fecha_fin))
+        );
 
       const grouped = {};
       fO.forEach(o => {
@@ -691,7 +756,27 @@
     function parseTags(s) { return String(s || "").split(",").map(t => t.trim()).filter(Boolean); }
     function setRecetaFilter(f) { state.recetaFilter = f; renderRecetas(); }
     function renderRecetas() { const dTags = new Set(); state.recetas.forEach(r => parseTags(r.etiquetas).forEach(t => dTags.add(t))); document.getElementById("recetasFilterChips").innerHTML = [...FILTROS_RECETAS_BASE, ...Array.from(dTags).slice(0, 8)].map(f => `<button type="button" onclick="setRecetaFilter('${escAttr(f)}')" class="shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border ${state.recetaFilter === f ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-700 border-zinc-200"}">${escHtml(f)}</button>`).join(""); const q = (document.getElementById("searchReceta").value || "").toLowerCase(); const filt = state.recetas.filter(r => { if (!r.nombre.toLowerCase().includes(q) && !String(r.etiquetas || "").toLowerCase().includes(q)) return false; if (state.recetaFilter === "Todas") return true; if (state.recetaFilter === "≤ 20 min") return (Number(r.tiempo_min) || 20) <= 20; if (["Comida", "Cena", "Desayuno"].includes(state.recetaFilter)) return String(r.categoria || "Comida") === state.recetaFilter; return parseTags(r.etiquetas).includes(state.recetaFilter); }); document.getElementById("recetasList").innerHTML = filt.map(r => { const tags = parseTags(r.etiquetas).slice(0, 3); return `<div onclick="openRecetaDetail('${escAttr(r.id)}')" class="glass rounded-3xl p-4 flex items-center justify-between gap-3 cursor-pointer"><div class="flex items-center gap-3 min-w-0">${r.imagen_url ? `<img src="${escHtml(r.imagen_url)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-14 h-14 rounded-2xl object-cover bg-zinc-100 shrink-0">` : ""}<div class="min-w-0"><h3 class="text-base font-bold truncate">${escHtml(r.nombre)}</h3><p class="text-xs text-zinc-500 mt-0.5">${escHtml(r.categoria || "Comida")} · ${r.tiempo_min || 20} min · ${r.raciones || 2} rac.</p>${tags.length ? `<div class="flex flex-wrap gap-1 mt-1.5">${tags.map(t => `<span class="px-2 py-0.5 rounded-md bg-zinc-100 text-xs font-semibold text-zinc-600">${escHtml(t)}</span>`).join("")}</div>` : ""}</div></div><div class="text-right shrink-0"><span class="text-base font-bold block">${formatEur(calcularCosteReceta(r))}</span><span class="text-xs text-zinc-400">est.</span></div></div>`; }).join("") || `<p class="text-sm text-zinc-500 text-center py-6 md:col-span-2">Sin recetas.</p>`; }
-    function openRecetaDetail(id, customRac = null) { const r = state.recetas.find(x => String(x.id) === String(id)); if (!r) return; const base = Number(r.raciones) || 2, act = customRac || base, factor = act / base, tags = parseTags(r.etiquetas); const ings = (r.ingredientes || []).map(i => `<li class="flex justify-between py-2.5 border-b border-zinc-100 text-sm"><span class="font-medium">${state.enCasa[i.ing_id] ? '✅ ' : ''}${escHtml(i.nombre)}</span><span class="text-zinc-500">${+(Number(i.cantidad) * factor).toFixed(2)} ${escHtml(i.unidad || "ud")}</span></li>`).join(""); const pasos = String(r.pasos || "").split("\n").filter(Boolean).map(p => `<p class="text-sm bg-[#fcf8f5] p-3.5 rounded-2xl border border-zinc-200">${escHtml(p)}</p>`).join(""); openModal(`<div class="flex items-start justify-between gap-2 px-5 py-4 border-b border-zinc-100 shrink-0"><div class="min-w-0"><span class="text-xs text-zinc-400 uppercase">${escHtml(r.categoria || "Receta")} · ${r.tiempo_min || 20} min</span><h2 class="text-lg font-bold truncate">${escHtml(r.nombre)}</h2></div><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl shrink-0">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-4">${tags.length ? `<div class="flex flex-wrap gap-1.5">${tags.map(t => `<span class="px-2.5 py-1 rounded-full bg-zinc-100 text-xs font-semibold">${escHtml(t)}</span>`).join("")}</div>` : ""}${r.imagen_url ? `<img src="${escHtml(r.imagen_url)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-full h-44 object-cover rounded-3xl bg-zinc-100">` : ""}<div class="flex items-center justify-between bg-[#fcf8f5] border border-zinc-200 rounded-2xl p-3"><div class="flex items-center gap-2"><span class="text-sm text-zinc-600">Raciones:</span>${[1, 2, 4].map(n => `<button onclick="openRecetaDetail('${escAttr(r.id)}', ${n})" class="w-9 h-9 rounded-xl text-sm font-semibold ${act === n ? 'bg-zinc-900 text-white' : 'bg-white border border-zinc-200'}">${n}</button>`).join("")}</div><span class="text-base font-bold">${formatEur(calcularCosteReceta(r, act))}</span></div><button type="button" onclick="closeModal(); openCookMode('${escAttr(r.id)}', ${act})" class="w-full py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Modo cocina paso a paso</button><ul>${ings}</ul><div class="space-y-2">${pasos || '<p class="text-sm text-zinc-400">Sin pasos.</p>'}</div><div class="pt-2 flex justify-between items-center gap-2 flex-wrap"><button onclick="deleteReceta('${escAttr(r.id)}')" class="save-lock text-sm text-red-600 font-semibold">Eliminar</button><div class="flex gap-2"><button onclick="duplicarReceta('${escAttr(r.id)}')" class="save-lock px-3.5 py-2.5 rounded-2xl bg-zinc-100 text-sm font-semibold">Duplicar</button><button onclick="openNewRecetaModal('${escAttr(r.id)}')" class="px-3.5 py-2.5 rounded-2xl bg-zinc-100 text-sm font-semibold">Editar</button><button onclick="closeModal()" class="px-4 py-2.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Listo</button></div></div></div>`); }
+    function openRecetaDetail(id, customRac = null) {
+      const r = state.recetas.find(x => String(x.id) === String(id)); if (!r) return;
+      const base = Number(r.raciones) || 2, act = customRac || base, factor = act / base, tags = parseTags(r.etiquetas);
+      const ings = (r.ingredientes || []).map(i => `<li class="flex justify-between py-2.5 border-b border-zinc-100 text-sm"><span class="font-medium">${state.enCasa[i.ing_id] ? '✅ ' : ''}${escHtml(i.nombre)}</span><span class="text-zinc-500">${+(Number(i.cantidad) * factor).toFixed(2)} ${escHtml(i.unidad || "ud")}</span></li>`).join("");
+      const pasos = String(r.pasos || "").split("\n").filter(Boolean).map(p => `<p class="text-sm bg-[#fcf8f5] p-3.5 rounded-2xl border border-zinc-200">${escHtml(p)}</p>`).join("");
+      openModal(
+        `<div class="flex items-start justify-between gap-2 px-5 py-4 border-b border-zinc-100 shrink-0"><div class="min-w-0"><span class="text-xs text-zinc-400 uppercase">${escHtml(r.categoria || "Receta")} · ${r.tiempo_min || 20} min</span><h2 class="text-lg font-bold truncate">${escHtml(r.nombre)}</h2></div><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl shrink-0">Cerrar</button></div>`,
+        `<div class="p-5 overflow-y-auto space-y-4">
+          ${tags.length ? `<div class="flex flex-wrap gap-1.5">${tags.map(t => `<span class="px-2.5 py-1 rounded-full bg-zinc-100 text-xs font-semibold">${escHtml(t)}</span>`).join("")}</div>` : ""}
+          ${r.imagen_url ? `<img src="${escHtml(r.imagen_url)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-full h-44 object-cover rounded-3xl bg-zinc-100">` : ""}
+          <div class="flex items-center justify-between bg-[#fcf8f5] border border-zinc-200 rounded-2xl p-3"><div class="flex items-center gap-2"><span class="text-sm text-zinc-600">Raciones:</span>${[1, 2, 4].map(n => `<button onclick="openRecetaDetail('${escAttr(r.id)}', ${n})" class="w-9 h-9 rounded-xl text-sm font-semibold ${act === n ? 'bg-zinc-900 text-white' : 'bg-white border border-zinc-200'}">${n}</button>`).join("")}</div><span class="text-base font-bold">${formatEur(calcularCosteReceta(r, act))}</span></div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="closeModal(); openCookMode('${escAttr(r.id)}', ${act})" class="py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">👨‍🍳 Modo cocina</button>
+            <button type="button" onclick="heCocinadoReceta('${escAttr(r.id)}')" class="py-3 rounded-2xl bg-emerald-600 text-white text-sm font-semibold">✓ He cocinado</button>
+          </div>
+          <ul>${ings}</ul>
+          <div class="space-y-2">${pasos || '<p class="text-sm text-zinc-400">Sin pasos.</p>'}</div>
+          <div class="pt-2 flex justify-between items-center gap-2 flex-wrap"><button onclick="deleteReceta('${escAttr(r.id)}')" class="save-lock text-sm text-red-600 font-semibold">Eliminar</button><div class="flex gap-2"><button onclick="duplicarReceta('${escAttr(r.id)}')" class="save-lock px-3.5 py-2.5 rounded-2xl bg-zinc-100 text-sm font-semibold">Duplicar</button><button onclick="openNewRecetaModal('${escAttr(r.id)}')" class="px-3.5 py-2.5 rounded-2xl bg-zinc-100 text-sm font-semibold">Editar</button><button onclick="closeModal()" class="px-4 py-2.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Listo</button></div></div>
+        </div>`
+      );
+    }
     async function duplicarReceta(id) { const r = state.recetas.find(x => String(x.id) === String(id)); if (!r) return; closeModal(); await apiPost({ action: "save_receta", nombre: `${r.nombre} (copia)`, categoria: r.categoria || "Comida", raciones: Number(r.raciones) || 2, tiempo: Number(r.tiempo_min) || 20, ingredientes: r.ingredientes || [], pasos: r.pasos || "", etiquetas: r.etiquetas || "", imagen_url: r.imagen_url || "" }); await loadAllData(); showToast("Duplicada"); }
     function openCookMode(id, activeRac = null) { const r = state.recetas.find(x => String(x.id) === String(id)); if (!r) return; const pasos = String(r.pasos || "").split("\n").map(x => x.trim()).filter(Boolean); cookState.receta = r; cookState.pasos = pasos.length ? pasos : ["Sin pasos."]; cookState.idx = 0; cookState.baseSeconds = Math.max(60, (Number(r.tiempo_min) || 20) * 60); cookState.remainingSeconds = cookState.baseSeconds; stopCookTimer(); document.getElementById("cookTitle").textContent = r.nombre; const base = Number(r.raciones) || 2, f = (activeRac || base) / base; document.getElementById("cookIngBox").innerHTML = `<span class="text-xs font-bold uppercase text-zinc-400 block">Ingredientes</span>${(r.ingredientes || []).map(i => `<p class="text-sm">• ${escHtml(i.nombre)} — ${+(Number(i.cantidad) * f).toFixed(2)} ${escHtml(i.unidad || "ud")}</p>`).join("")}`; renderCookStep(); renderCookTimer(); document.getElementById("cookModeOverlay").classList.remove("hidden"); }
     function closeCookMode() { stopCookTimer(); document.getElementById("cookModeOverlay").classList.add("hidden"); }
@@ -849,10 +934,12 @@
       listEl.innerHTML = filt.map(ing => {
         const p = getPrecioObj(ing.id), best = getSuperPackInfo(p), img = getBestImage(p, ing.id), cands = state.candidatos.filter(c => String(c.id_ingrediente) === String(ing.id)), g = p ? p.mas_barato_kg_l : "", tit = p ? parseTitulosDetalle(p.producto_detectado) : {}, qE = getExtraQtyTotal(ing.id), defS = best ? best.sup : "auto", fr = p ? getDaysAgoLabel(p.ultima_actualizacion) : null, frH = fr ? ` · <span class="${fr.stale ? 'text-zinc-900 font-semibold' : 'text-zinc-400'}">${fr.label}</span>` : "";
         const tengo = !!state.enCasa[ing.id];
+        const ofMatch = getOfertaActivaParaIng(ing.nombre);
+        const ofBadge = ofMatch ? `<button type="button" onclick="event.stopPropagation(); openOfertaDetalleModal('${escAttr(ofMatch.id)}')" class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold whitespace-nowrap">🏷️ ${ofMatch.pct ? `-${ofMatch.pct}%` : escHtml(ofMatch.tipo)} · ${escHtml(ofMatch.supermercado)}</button>` : "";
         const casaBtn = `<button type="button" onclick="toggleEnCasa(event, '${escAttr(ing.id)}')" class="h-9 px-2.5 rounded-xl text-xs font-semibold border ${tengo ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-zinc-600 border-zinc-200'}">${tengo ? '✓ Casa' : 'Casa'}</button>`;
         const cCtrl = qE > 0 ? `<div class="flex items-center gap-0.5 bg-zinc-900 text-white rounded-xl h-9 px-1"><button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(getExtraSupersLabel(ing.id)[0]?.[0] || defS)}', -1)" class="w-7 h-7 flex items-center justify-center text-sm font-bold">-</button><span class="text-sm font-bold min-w-[16px] text-center">${qE}</span><button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(getExtraSupersLabel(ing.id)[0]?.[0] || defS)}', 1)" class="w-7 h-7 flex items-center justify-center text-sm font-bold">+</button></div>` : `<button type="button" onclick="addExtraWithSuper('${escAttr(ing.id)}', '${escAttr(defS)}', 1)" class="h-9 px-3 rounded-xl text-sm font-bold bg-zinc-900/10 text-zinc-900">+</button>`;
-        if (isC) return `<div class="glass rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2"><div onclick="openProductoZoom('${escAttr(ing.id)}', '${escAttr(g && g !== 'Sin datos' ? g : 'Mercadona')}')" class="flex items-center gap-3 min-w-0 cursor-pointer flex-1">${img ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-12 h-12 object-contain rounded-xl bg-white border p-0.5 shrink-0">` : ""}<div class="min-w-0 flex-1"><p class="text-sm font-bold truncate">${escHtml(ing.nombre)}</p><p class="text-xs text-zinc-500 truncate">${p && best ? `<b class="text-emerald-700">${g}</b> · ${formatEur(best.val)}${frH}` : 'Sin datos'}</p></div></div><div class="flex items-center gap-1.5 shrink-0">${casaBtn}${cCtrl}</div></div>`;
-        return `<div class="glass rounded-3xl p-4 space-y-3"><div class="flex justify-between items-start gap-2"><div onclick="openProductoZoom('${escAttr(ing.id)}', '${escAttr(g && g !== 'Sin datos' ? g : 'Mercadona')}')" class="flex items-center gap-3 min-w-0 cursor-pointer flex-1"><div class="w-14 h-14 rounded-2xl bg-white border flex items-center justify-center p-0.5 shrink-0 overflow-hidden">${img ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-full h-full object-contain">` : "🛒"}</div><div class="min-w-0"><h3 class="text-base font-bold leading-snug line-clamp-2">${escHtml(ing.nombre)}</h3><span class="text-xs text-zinc-500 block mt-0.5">${p ? `Mejor €/kg·L: <b class="text-emerald-700">${g}</b>${frH}` : 'Pendiente'}</span></div></div><button onclick="openCandidatosModal('${escAttr(ing.id)}', '${escAttr(ing.nombre)}')" class="h-9 text-xs font-semibold px-3 rounded-xl bg-zinc-900/5 shrink-0">Ajustar${cands.length ? ` (${cands.length})` : ''}</button></div><div class="flex items-center justify-end gap-2">${casaBtn}${cCtrl}</div>${p ? `<div class="grid grid-cols-3 gap-2 text-center">${cardS(ing.id, "Mercadona", p.img_mercadona, p.precio_mercadona, p.ref_mercadona, extraerFormato(tit.Mercadona), g === "Mercadona")}${cardS(ing.id, "Alcampo", p.img_alcampo, p.precio_alcampo, p.ref_alcampo, extraerFormato(tit.Alcampo), g === "Alcampo")}${cardS(ing.id, "Ahorramás", p.img_ahorramas, p.precio_ahorramas, p.ref_ahorramas, extraerFormato(tit["Ahorramás"]), g === "Ahorramás")}</div>` : ""}</div>`;
+        if (isC) return `<div class="glass rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2"><div onclick="openProductoZoom('${escAttr(ing.id)}', '${escAttr(g && g !== 'Sin datos' ? g : 'Mercadona')}')" class="flex items-center gap-3 min-w-0 cursor-pointer flex-1">${img ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-12 h-12 object-contain rounded-xl bg-white border p-0.5 shrink-0">` : ""}<div class="min-w-0 flex-1"><div class="flex items-center gap-1.5 flex-wrap"><p class="text-sm font-bold truncate">${escHtml(ing.nombre)}</p>${ofBadge}</div><p class="text-xs text-zinc-500 truncate">${p && best ? `<b class="text-emerald-700">${g}</b> · ${formatEur(best.val)}${frH}` : 'Sin datos'}</p></div></div><div class="flex items-center gap-1.5 shrink-0">${casaBtn}${cCtrl}</div></div>`;
+        return `<div class="glass rounded-3xl p-4 space-y-3"><div class="flex justify-between items-start gap-2"><div onclick="openProductoZoom('${escAttr(ing.id)}', '${escAttr(g && g !== 'Sin datos' ? g : 'Mercadona')}')" class="flex items-center gap-3 min-w-0 cursor-pointer flex-1"><div class="w-14 h-14 rounded-2xl bg-white border flex items-center justify-center p-0.5 shrink-0 overflow-hidden">${img ? `<img src="${img}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-full h-full object-contain">` : "🛒"}</div><div class="min-w-0"><h3 class="text-base font-bold leading-snug line-clamp-2">${escHtml(ing.nombre)}</h3><span class="text-xs text-zinc-500 block mt-0.5">${p ? `Mejor €/kg·L: <b class="text-emerald-700">${g}</b>${frH}` : 'Pendiente'}</span>${ofBadge ? `<div class="mt-1">${ofBadge}</div>` : ""}</div></div><button onclick="openCandidatosModal('${escAttr(ing.id)}', '${escAttr(ing.nombre)}')" class="h-9 text-xs font-semibold px-3 rounded-xl bg-zinc-900/5 shrink-0">Ajustar${cands.length ? ` (${cands.length})` : ''}</button></div><div class="flex items-center justify-end gap-2">${casaBtn}${cCtrl}</div>${p ? `<div class="grid grid-cols-3 gap-2 text-center">${cardS(ing.id, "Mercadona", p.img_mercadona, p.precio_mercadona, p.ref_mercadona, extraerFormato(tit.Mercadona), g === "Mercadona")}${cardS(ing.id, "Alcampo", p.img_alcampo, p.precio_alcampo, p.ref_alcampo, extraerFormato(tit.Alcampo), g === "Alcampo")}${cardS(ing.id, "Ahorramás", p.img_ahorramas, p.precio_ahorramas, p.ref_ahorramas, extraerFormato(tit["Ahorramás"]), g === "Ahorramás")}</div>` : ""}</div>`;
       }).join("") || `<p class="text-sm text-zinc-500 text-center py-8 md:col-span-2">Sin productos.</p>`;
     }
 
