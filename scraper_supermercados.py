@@ -16,9 +16,9 @@ from bs4 import BeautifulSoup
 SHEET_NAME = "Pickle_Precios_DB"
 CODIGO_POSTAL_MERCADONA = "28038"
 TOP_N_CANDIDATOS = 6
-MAX_PROMOS_MERCADONA = 150
-MAX_PROMOS_AHORRAMAS = 100
-MAX_PROMOS_ALCAMPO = 120
+MAX_PROMOS_MERCADONA = 400
+MAX_PROMOS_AHORRAMAS = 400
+MAX_PROMOS_ALCAMPO = 300
 MAX_LOGS_FILAS = 400
 TARGET_ING_ID = os.environ.get("TARGET_ING_ID", "").strip()
 TARGET_SUPER = os.environ.get("TARGET_SUPER", "").strip().lower()
@@ -36,7 +36,10 @@ SINONIMOS = {
     "galletas": ["galletas", "galleta"],
     "empanadillas": ["empanadillas", "empanadilla"],
     "elpozo": ["elpozo", "el pozo", "pozo"],
+    "pozo": ["elpozo", "el pozo", "pozo"],
 }
+
+STOPWORDS_BUSQUEDA = {"de", "del", "la", "el", "los", "las", "con", "sin", "en", "para", "y"}
 
 BLACKLIST_PROMOS = {
     "clasificar", "categorías", "categorias", "folletos y promociones",
@@ -107,6 +110,11 @@ def normalizar_texto(texto):
     )
 
 
+def normalizar_compacto(texto):
+    """Elimina espacios y signos para que 'elpozo' coincida siempre con 'el pozo'."""
+    return re.sub(r"[^a-z0-9]", "", normalizar_texto(texto))
+
+
 def debe_procesar_super(nombre_super):
     if not TARGET_SUPER:
         return True
@@ -126,31 +134,46 @@ def es_producto_al_peso_o_corte(titulo, texto=""):
     return any(re.search(p, blob, re.I) for p in patrones)
 
 
-def generar_variantes_busqueda(termino):
-    """Genera variantes de búsqueda separando marcas pegadas y usando solo el genérico como último recurso."""
-    raw = str(termino or "").strip()
-    variantes = [raw]
-    t_norm = normalizar_texto(raw)
+def extraer_tokens_busqueda(termino):
+    """Devuelve (token_principal, tokens_marca_extra)."""
+    crudos = [t for t in normalizar_texto(termino).split() if t and t not in STOPWORDS_BUSQUEDA]
+    if not crudos:
+        return "", []
+    principal = crudos[0]
+    marca = crudos[1:]
+    # Agrupar "el" + "pozo" si venían separados tras quitar stopwords
+    return principal, marca
 
-    # Ej: "hamburguesas ELPOZO" -> "hamburguesas el pozo"
-    if "elpozo" in t_norm:
+
+def generar_variantes_busqueda(termino):
+    """Prioriza siempre búsquedas que conserven la marca."""
+    raw = str(termino or "").strip()
+    t_norm = normalizar_texto(raw)
+    variantes = [raw]
+
+    # Normalizar ElPozo <-> El Pozo
+    if re.search(r"el\s*pozo", t_norm):
+        variantes.append(re.sub(r"(?i)el\s+pozo", "elpozo", raw))
         variantes.append(re.sub(r"(?i)elpozo", "el pozo", raw))
 
-    # Singularizar primera palabra plural simple si procede
     palabras = raw.split()
-    if len(palabras) >= 1 and palabras[0].lower().endswith("s") and len(palabras[0]) > 4:
-        prim_sing = palabras[0][:-1]
-        variantes.append(" ".join([prim_sing] + palabras[1:]))
+    # Variantes con burger/burguer manteniendo marca
+    if re.search(r"hamburguesas?", t_norm):
+        sin_plural = re.sub(r"(?i)hamburguesas", "hamburguesa", raw)
+        variantes.append(sin_plural)
+        variantes.append(re.sub(r"(?i)hamburguesas?", "burger", raw))
+        variantes.append(re.sub(r"(?i)hamburguesas?", "burguer", raw))
+        if re.search(r"el\s*pozo", t_norm):
+            variantes.append("burger el pozo")
+            variantes.append("hamburguesa el pozo")
+            variantes.append("burger elpozo")
+    elif len(palabras) >= 1 and palabras[0].lower().endswith("s") and len(palabras[0]) > 4:
+        variantes.append(" ".join([palabras[0][:-1]] + palabras[1:]))
 
-    # Si tiene 2+ palabras, probar solo la primera palabra genérica (ej. "hamburguesas")
+    # Solo buscar por el genérico si NO hay marca explícita, o como último fallback
     if len(palabras) >= 2:
         variantes.append(palabras[0])
 
-    # Si empieza por hamburguesa/s, probar también burger
-    if re.search(r"hamburguesa", t_norm):
-        variantes.append(re.sub(r"(?i)hamburguesas?", "burger", raw))
-
-    # Deduplicar conservando orden
     vistas = set()
     res = []
     for v in variantes:
@@ -161,36 +184,52 @@ def generar_variantes_busqueda(termino):
     return res
 
 
+def coincide_token_en_titulo(tok, tit_norm, tit_comp):
+    variantes = SINONIMOS.get(tok, [tok])
+    for v in variantes:
+        if v in tit_norm or normalizar_compacto(v) in tit_comp:
+            return True
+    return False
+
+
 def puntuar_y_ordenar_candidatos(termino, candidatos):
-    """Ordena candidatos por coincidencia real con el término buscado para evitar falsos positivos (ej. carne picada)."""
-    tokens = [t for t in normalizar_texto(termino).split() if len(t) > 2]
-    if not tokens or not candidatos:
-        return candidatos
+    """Puntúa priorizando coincidencia de MARCA + TIPO de producto."""
+    principal, extras = extraer_tokens_busqueda(termino)
+    if not principal or not candidatos:
+        return candidatos[:TOP_N_CANDIDATOS]
+
+    # Si hay marca multi-palabra tipo ["el", "pozo"], comprobar también junta
+    marca_junta = "".join(extras) if len(extras) >= 2 else ""
 
     puntuados = []
     for cand in candidatos:
         tit_norm = normalizar_texto(cand.get("titulo", ""))
-        aciertos = 0
-        for tok in tokens:
-            variantes = SINONIMOS.get(tok, [tok])
-            if any(v in tit_norm for v in variantes):
-                aciertos += 1
+        tit_comp = normalizar_compacto(tit_norm)
 
-        # Si el término principal (primera palabra) no aparece, penalizar fuerte
-        tok_principal = tokens[0]
-        var_principal = SINONIMOS.get(tok_principal, [tok_principal])
-        tiene_principal = any(v in tit_norm for v in var_principal)
+        tiene_principal = coincide_token_en_titulo(principal, tit_norm, tit_comp)
+        aciertos_marca = sum(1 for tok in extras if coincide_token_en_titulo(tok, tit_norm, tit_comp))
+        if marca_junta and marca_junta in tit_comp:
+            aciertos_marca = len(extras)
 
-        if aciertos == 0:
+        if not tiene_principal and aciertos_marca == 0:
             continue
 
-        score = (aciertos / len(tokens)) * 100 + (aciertos * 10)
+        score = 0.0
         if tiene_principal:
-            score += 40
+            score += 60
         else:
-            score -= 50
+            score -= 60
 
-        score -= len(tit_norm) * 0.05
+        if extras:
+            ratio_marca = aciertos_marca / len(extras)
+            if ratio_marca == 1.0:
+                score += 100  # Coincidencia total de marca
+            elif aciertos_marca > 0:
+                score += 40 * ratio_marca
+            else:
+                score -= 70  # El usuario pidió marca y este producto NO la lleva
+
+        score -= len(tit_norm) * 0.04
         puntuados.append((score, cand))
 
     if not puntuados:
@@ -526,24 +565,36 @@ def obtener_mercadona_por_id(producto_id):
 
 def buscar_top_mercadona(termino):
     catalogo = cargar_catalogo_mercadona()
-    tokens = [t for t in normalizar_texto(termino).split() if len(t) > 2]
-    if not tokens:
+    principal, extras = extraer_tokens_busqueda(termino)
+    if not principal:
         return []
+    marca_junta = "".join(extras) if len(extras) >= 2 else ""
 
     puntuados = []
     for prod in catalogo:
         nombre_norm = normalizar_texto(prod.get("display_name", ""))
-        aciertos = 0
-        for tok in tokens:
-            variantes = SINONIMOS.get(tok, [tok])
-            if any(v in nombre_norm for v in variantes):
-                aciertos += 1
+        nombre_comp = normalizar_compacto(nombre_norm)
 
-        if aciertos > 0:
-            ratio = aciertos / len(tokens)
-            if ratio >= 0.5:
-                score = (ratio * 100) + (aciertos * 10) - (len(nombre_norm) * 0.05)
-                puntuados.append((score, prod))
+        tiene_principal = coincide_token_en_titulo(principal, nombre_norm, nombre_comp)
+        aciertos_marca = sum(1 for tok in extras if coincide_token_en_titulo(tok, nombre_norm, nombre_comp))
+        if marca_junta and marca_junta in nombre_comp:
+            aciertos_marca = len(extras)
+
+        if not tiene_principal and aciertos_marca == 0:
+            continue
+
+        score = 60.0 if tiene_principal else -60.0
+        if extras:
+            ratio_marca = aciertos_marca / len(extras)
+            if ratio_marca == 1.0:
+                score += 100
+            elif aciertos_marca > 0:
+                score += 40 * ratio_marca
+            else:
+                score -= 70
+        score -= len(nombre_norm) * 0.04
+        if score > 0:
+            puntuados.append((score, prod))
 
     puntuados.sort(key=lambda x: x[0], reverse=True)
     return [parsear_producto_mercadona(p[1]) for p in puntuados[:TOP_N_CANDIDATOS]]
@@ -690,19 +741,38 @@ def _buscar_alcampo_query(page, query):
             "imagen": imagen,
             "id_o_url": full_url,
         })
-        if len(candidatos) >= TOP_N_CANDIDATOS * 2:
+        if len(candidatos) >= TOP_N_CANDIDATOS * 3:
             break
     return candidatos
 
 
 def buscar_top_alcampo(page, termino):
     variantes = generar_variantes_busqueda(termino)
+    principal, extras = extraer_tokens_busqueda(termino)
+    acumulados = {}
+
     for var in variantes:
         cands = _buscar_alcampo_query(page, var)
-        if cands:
-            ordenados = puntuar_y_ordenar_candidatos(termino, cands)
-            print(f"   → Alcampo encontró {len(ordenados)} opciones para '{termino}' (usando '{var}')")
-            return ordenados
+        for c in cands:
+            acumulados[c["id_o_url"]] = c
+        # Si ya hay coincidencia exacta de marca + producto, parar pronto
+        if cands and extras:
+            top = puntuar_y_ordenar_candidatos(termino, list(acumulados.values()))
+            tit_top = normalizar_texto(top[0]["titulo"])
+            if coincide_token_en_titulo(principal, tit_top, normalizar_compacto(tit_top)) and any(
+                coincide_token_en_titulo(e, tit_top, normalizar_compacto(tit_top)) for e in extras
+            ):
+                print(f"   → Alcampo encontró {len(top)} opciones para '{termino}' (usando '{var}')")
+                return top
+        elif cands and not extras:
+            top = puntuar_y_ordenar_candidatos(termino, list(acumulados.values()))
+            print(f"   → Alcampo encontró {len(top)} opciones para '{termino}'")
+            return top
+
+    if acumulados:
+        top = puntuar_y_ordenar_candidatos(termino, list(acumulados.values()))
+        print(f"   → Alcampo encontró {len(top)} opciones combinadas para '{termino}'")
+        return top
     print(f"   → Alcampo sin resultados para '{termino}'")
     return []
 
@@ -712,7 +782,7 @@ def _buscar_ahorramas_query(page, query):
     search_url = f"https://www.ahorramas.com/on/demandware.store/Sites-Ahorramas-Site/es/Search-Show?q={quote_plus(query)}"
     page.goto(search_url, wait_until="domcontentloaded", timeout=25000)
     aceptar_cookies_si_existen(page)
-    page.wait_for_timeout(3000)
+    page.wait_for_timeout(2500)
 
     enlaces = page.query_selector_all(".product-tile .pdp-link a, .product-tile a[href$='.html']")
     urls_vistas = []
@@ -727,7 +797,7 @@ def _buscar_ahorramas_query(page, query):
 
     for u in urls_vistas:
         page.goto(u, wait_until="domcontentloaded", timeout=25000)
-        page.wait_for_timeout(1200)
+        page.wait_for_timeout(1000)
         info = extraer_ficha_html(page.content(), u)
         if info["precio_pack"] is not None:
             candidatos.append(info)
@@ -736,12 +806,30 @@ def _buscar_ahorramas_query(page, query):
 
 def buscar_top_ahorramas(page, termino):
     variantes = generar_variantes_busqueda(termino)
+    principal, extras = extraer_tokens_busqueda(termino)
+    acumulados = {}
+
     for var in variantes:
         cands = _buscar_ahorramas_query(page, var)
-        if cands:
-            ordenados = puntuar_y_ordenar_candidatos(termino, cands)
-            print(f"   → Ahorramás encontró {len(ordenados)} opciones para '{termino}' (usando '{var}')")
-            return ordenados
+        for c in cands:
+            acumulados[c["id_o_url"]] = c
+        if cands and extras:
+            top = puntuar_y_ordenar_candidatos(termino, list(acumulados.values()))
+            tit_top = normalizar_texto(top[0]["titulo"])
+            if coincide_token_en_titulo(principal, tit_top, normalizar_compacto(tit_top)) and any(
+                coincide_token_en_titulo(e, tit_top, normalizar_compacto(tit_top)) for e in extras
+            ):
+                print(f"   → Ahorramás encontró {len(top)} opciones para '{termino}' (usando '{var}')")
+                return top
+        elif cands and not extras:
+            top = puntuar_y_ordenar_candidatos(termino, list(acumulados.values()))
+            print(f"   → Ahorramás encontró {len(top)} opciones para '{termino}'")
+            return top
+
+    if acumulados:
+        top = puntuar_y_ordenar_candidatos(termino, list(acumulados.values()))
+        print(f"   → Ahorramás encontró {len(top)} opciones combinadas para '{termino}'")
+        return top
     print(f"   → Ahorramás sin resultados para '{termino}'")
     return []
 
@@ -756,7 +844,6 @@ def consultar_url_fija(page, url):
 # ================= OFERTAS Y BAJADAS POR SUPERMERCADO =================
 
 def extraer_precios_mercadona_card(card):
-    """Lee primero selectores explícitos de Mercadona (antes / actual) para evitar confusiones."""
     p_antes = None
     p_act = None
 
@@ -787,7 +874,6 @@ def extraer_periodo_y_precios(texto, titulo="", permitir_catalogo=False):
     t = re.sub(r"\s+", " ", str(texto or "")).strip()
     tit_low = str(titulo or "").lower()
 
-    # 1) Periodo completo: soporta (26/11/26 - 06/01/27) y (15/12/26_31/12/26)
     periodo = ""
     fecha_fin = ""
     rango = re.search(
@@ -804,7 +890,6 @@ def extraer_periodo_y_precios(texto, titulo="", permitir_catalogo=False):
             fecha_fin = m_hasta.group(1)
             periodo = f"Hasta {fecha_fin}"
 
-    # 2) Limpiar porcentajes de raza/pureza/cacao
     t_sin_raza = re.sub(
         r"\b\d{1,3}\s*%\s*(?:raza\s+ib[eé]ric[ao]|ib[eé]ric[ao]|duroc|cacao|algod[oó]n|natural|vacuno|cerdo|pollo)\b",
         " ",
@@ -812,7 +897,6 @@ def extraer_periodo_y_precios(texto, titulo="", permitir_catalogo=False):
         flags=re.I,
     )
 
-    # 3) Limpiar SOLO precios por kg/litro/100g/100ml
     t_sin_ref = re.sub(
         r"\d+[.,]\d{1,2}\s*€?\s*/\s*(kg|kilo|l|litro|100\s*g|100\s*ml)",
         " ",
@@ -829,12 +913,10 @@ def extraer_periodo_y_precios(texto, titulo="", permitir_catalogo=False):
     precios = [float(x.replace(",", ".")) for x in re.findall(r"(\d+[.,]\d{1,2})\s*€", t_sin_ref)]
     precio_actual = precios[-1] if precios else limpiar_numero_pack(t_sin_ref)
 
-    # 4) Porcentaje real de descuento
     m_pct = re.search(r"(-\d{1,2})\s*%|\b(\d{1,2})\s*%\s*(?:dto|descuento|en\s+la\s+2)", t_sin_raza, re.I)
     pct_num = abs(int(m_pct.group(1) or m_pct.group(2))) if m_pct else None
     pct = f"-{pct_num}%" if pct_num else ""
 
-    # 5) Precio anterior (soporta "Precio anterior: 1,50" con o sin €)
     precio_antes = None
     m_ant = re.search(r"precio\s+anterior[:\s]*(\d+[.,]\d{1,2})\s*€?", t_sin_ref, re.I)
     if m_ant:
@@ -913,12 +995,63 @@ def extraer_nombre_tile_ahorramas(tile):
     return ""
 
 
+def _extraer_tarjetas_alcampo_html(html, add_item, urls_vistas):
+    soup = BeautifulSoup(html, "html.parser")
+    añadidos = 0
+    for a in soup.select("a[href*='/products/']"):
+        href = a.get("href", "")
+        if not href:
+            continue
+        prod_url = limpiar_enlace_promo(href, "https://www.compraonline.alcampo.es").split("?")[0]
+        if prod_url in urls_vistas:
+            continue
+
+        card = a
+        for _ in range(7):
+            if card.parent and len(card.parent.get_text(strip=True)) < 900:
+                card = card.parent
+            else:
+                break
+
+        txt = re.sub(r"\s+", " ", card.get_text(" ", strip=True))
+        p_pack = limpiar_numero_pack(txt)
+        if not p_pack:
+            continue
+
+        titulo = a.get("aria-label") or a.get("title") or a.get_text(strip=True)
+        if not titulo or len(titulo) < 4:
+            h_el = card.select_one("h2, h3, [data-test*='title']")
+            titulo = h_el.get_text(strip=True) if h_el else ""
+        if not titulo or es_producto_al_peso_o_corte(titulo, txt):
+            continue
+
+        tipo, periodo, f_fin, p_antes, p_act, pct, es_corte = extraer_periodo_y_precios(txt, titulo, permitir_catalogo=True)
+        if es_corte or tipo == "Descartar":
+            continue
+
+        img = extraer_img_lazy(card, "https://www.compraonline.alcampo.es")
+        det_partes = []
+        if pct:
+            det_partes.append(pct)
+        elif tipo != "Bajada":
+            det_partes.append(tipo)
+        if p_antes and p_pack and p_antes > p_pack:
+            det_partes.append(f"Antes {p_antes:.2f} € → {p_pack:.2f} €")
+        if periodo:
+            det_partes.append(periodo)
+
+        urls_vistas.add(prod_url)
+        add_item("Alcampo", tipo, titulo, " · ".join(det_partes), f_fin, prod_url, p_pack, img)
+        añadidos += 1
+    return añadidos
+
+
 def actualizar_ofertas_y_novedades(sheet, page):
-    """Mercadona: bajadas | Ahorramás: todas las categorías con 'Bajada de precio' + periodo | Alcampo: 2x1, 2ª ud., Dto, Folleto y Fin de semana."""
+    """Mercadona: API + DOM (Antes -> Ahora exacto) | Ahorramás: todas las páginas | Alcampo: scroll + captura en vivo."""
     ws_of = obtener_o_crear_pestana(
         sheet,
         "Ofertas_Novedades",
-        filas=800,
+        filas=1200,
         cols=10,
         headers=OFERTAS_HEADERS,
     )
@@ -950,8 +1083,28 @@ def actualizar_ofertas_y_novedades(sheet, page):
             img_clean,
         ])
 
-    # 1) MERCADONA: todos los productos de bajadas de precio (CP 28038)
+    # 1) MERCADONA: interceptar API JSON para obtener TODOS + previous_unit_price exacto
     if debe_procesar_super("Mercadona"):
+        merc_api_items = {}
+
+        def _on_merc_response(response):
+            try:
+                if "tienda.mercadona.es/api/" not in response.url:
+                    return
+                ctype = response.headers.get("content-type", "")
+                if "json" not in ctype:
+                    return
+                data = response.json()
+                encontrados = []
+                extraer_productos_recursivo(data, encontrados)
+                for prod in encontrados:
+                    pi = prod.get("price_instructions", {})
+                    if pi.get("price_decreased") or pi.get("previous_unit_price"):
+                        merc_api_items[str(prod["id"])] = prod
+            except Exception:
+                pass
+
+        page.on("response", _on_merc_response)
         try:
             page.goto(
                 "https://tienda.mercadona.es/home/price-drops/?home_section_type=aut_carrousel",
@@ -959,60 +1112,93 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 timeout=30000,
             )
             page.wait_for_timeout(3500)
-            scroll_hasta_fondo(page, ".product-cell, [data-test*='product']", max_pasos=22, espera_ms=1100)
-            soup = BeautifulSoup(page.content(), "html.parser")
+            scroll_hasta_fondo(page, ".product-cell, [data-test*='product']", max_pasos=24, espera_ms=900)
+
             count_m = 0
-            for card in soup.select(".product-cell, [data-test*='product'], article"):
-                txt = re.sub(r"\s+", " ", card.get_text(" ", strip=True))
-                if not txt or "€" not in txt:
-                    continue
-                nombre = limpiar_nombre_mercadona(card)
-                if not nombre or es_producto_al_peso_o_corte(nombre, txt):
-                    continue
-
-                p_ant_dom, p_act_dom = extraer_precios_mercadona_card(card)
-                _, periodo, f_fin, p_antes_rx, p_act_rx, pct, es_corte = extraer_periodo_y_precios(txt, nombre, permitir_catalogo=False)
-                if es_corte:
-                    continue
-
-                p_antes = p_ant_dom or p_antes_rx
-                p_act = p_act_dom or p_act_rx
+            # Primero usar los datos exactos de la API JSON interceptada
+            for prod in merc_api_items.values():
+                if count_m >= MAX_PROMOS_MERCADONA:
+                    break
+                pi = prod.get("price_instructions", {})
+                p_act = float(pi["unit_price"]) if pi.get("unit_price") else None
+                p_antes = float(pi["previous_unit_price"]) if pi.get("previous_unit_price") else None
                 if not p_act:
                     continue
-
+                nombre = str(prod.get("display_name", "")).strip()
+                fmt = formatear_tamano_mercadona(pi)
+                if fmt and not re.search(r"\b\d+[.,]?\d*\s*(kg|g|gr|l|ml|ud|uds)\b", nombre.lower()):
+                    nombre = f"{nombre} {fmt}"
+                if es_producto_al_peso_o_corte(nombre):
+                    continue
                 partes = []
                 if p_antes and p_antes > p_act:
-                    pct_calc = pct or f"-{round(((p_antes - p_act) / p_antes) * 100)}%"
+                    pct_calc = f"-{round(((p_antes - p_act) / p_antes) * 100)}%"
                     partes.append(pct_calc)
                     partes.append(f"Antes {p_antes:.2f} € → {p_act:.2f} €")
                 else:
                     partes.append("Bajada de precio")
-                if periodo:
-                    partes.append(periodo)
-
-                img = extraer_img_lazy(card, "https://tienda.mercadona.es")
-                a_el = card.find("a", href=True)
-                enlace = limpiar_enlace_promo(a_el["href"] if a_el else "", "https://tienda.mercadona.es")
-                add_item("Mercadona", "Bajada", nombre, " · ".join(partes), f_fin, enlace, p_act, img)
+                img = prod.get("thumbnail", "")
+                if not img and prod.get("photos"):
+                    img = prod["photos"][0].get("regular", "") or prod["photos"][0].get("thumbnail", "")
+                enlace = f"https://tienda.mercadona.es/product/{prod['id']}/"
+                add_item("Mercadona", "Bajada", nombre, " · ".join(partes), "", enlace, p_act, img)
                 count_m += 1
-                if count_m >= MAX_PROMOS_MERCADONA:
-                    break
-            print(f"   → Mercadona: {count_m} bajadas capturadas.")
+
+            # Fallback DOM si la API no trajo productos
+            if count_m == 0:
+                soup = BeautifulSoup(page.content(), "html.parser")
+                for card in soup.select(".product-cell, [data-test*='product'], article"):
+                    if count_m >= MAX_PROMOS_MERCADONA:
+                        break
+                    txt = re.sub(r"\s+", " ", card.get_text(" ", strip=True))
+                    if not txt or "€" not in txt:
+                        continue
+                    nombre = limpiar_nombre_mercadona(card)
+                    if not nombre or es_producto_al_peso_o_corte(nombre, txt):
+                        continue
+                    p_ant_dom, p_act_dom = extraer_precios_mercadona_card(card)
+                    _, periodo, f_fin, p_antes_rx, p_act_rx, pct, es_corte = extraer_periodo_y_precios(txt, nombre, permitir_catalogo=False)
+                    if es_corte:
+                        continue
+                    p_antes = p_ant_dom or p_antes_rx
+                    p_act = p_act_dom or p_act_rx
+                    if not p_act:
+                        continue
+                    partes = []
+                    if p_antes and p_antes > p_act:
+                        pct_calc = pct or f"-{round(((p_antes - p_act) / p_antes) * 100)}%"
+                        partes.append(pct_calc)
+                        partes.append(f"Antes {p_antes:.2f} € → {p_act:.2f} €")
+                    else:
+                        partes.append("Bajada de precio")
+                    if periodo:
+                        partes.append(periodo)
+                    img = extraer_img_lazy(card, "https://tienda.mercadona.es")
+                    a_el = card.find("a", href=True)
+                    enlace = limpiar_enlace_promo(a_el["href"] if a_el else "", "https://tienda.mercadona.es")
+                    add_item("Mercadona", "Bajada", nombre, " · ".join(partes), f_fin, enlace, p_act, img)
+                    count_m += 1
+
+            print(f"   → Mercadona: {count_m} bajadas capturadas (API JSON: {len(merc_api_items)}).")
         except Exception as e:
             print(f"⚠️ Error Playwright Mercadona bajadas: {e}")
+        finally:
+            try:
+                page.remove_listener("response", _on_merc_response)
+            except Exception:
+                pass
 
-    # 2) AHORRAMÁS: todas las categorías paginadas (/ofertas/?pmin=0.01&start=0&sz=60) solo 'Bajada de precio'
+    # 2) AHORRAMÁS: paginar todas las páginas de /ofertas/?pmin=0.01&start=X&sz=60
     if debe_procesar_super("Ahorramás"):
         count_ah = 0
-        for start in (0, 60, 120):
-            if count_ah >= MAX_PROMOS_AHORRAMAS:
-                break
+        start = 0
+        while count_ah < MAX_PROMOS_AHORRAMAS and start <= 1800:
             url_ah = f"https://www.ahorramas.com/ofertas/?pmin=0.01&start={start}&sz=60"
             try:
                 page.goto(url_ah, wait_until="domcontentloaded", timeout=30000)
                 aceptar_cookies_si_existen(page)
-                page.wait_for_timeout(2800)
-                scroll_hasta_fondo(page, ".product-tile", max_pasos=8, espera_ms=800)
+                page.wait_for_timeout(2400)
+                scroll_hasta_fondo(page, ".product-tile", max_pasos=6, espera_ms=650)
                 soup = BeautifulSoup(page.content(), "html.parser")
                 tiles = soup.select(".product-tile")
                 if not tiles:
@@ -1038,11 +1224,15 @@ def actualizar_ofertas_y_novedades(sheet, page):
                     count_ah += 1
                     if count_ah >= MAX_PROMOS_AHORRAMAS:
                         break
+                if len(tiles) < 20:
+                    break
+                start += 60
             except Exception as e:
                 print(f"⚠️ Error leyendo Ofertas Ahorramás ({url_ah}): {e}")
+                break
         print(f"   → Ahorramás: {count_ah} bajadas capturadas.")
 
-    # 3) ALCAMPO: ahorro directo (2x1, 3x2, 2ª ud., Bajada, Dto) + catálogo (Folleto, Fin de semana)
+    # 3) ALCAMPO: scroll progresivo + captura en CADA paso para vencer la virtualización del DOM
     if debe_procesar_super("Alcampo"):
         try:
             page.goto(
@@ -1056,68 +1246,35 @@ def actualizar_ofertas_y_novedades(sheet, page):
             except Exception:
                 page.wait_for_timeout(4000)
 
-            for _ in range(12):
-                page.evaluate("window.scrollBy(0, 900)")
-                page.wait_for_timeout(600)
+            urls_vistas = set()
+            count_al = 0
+            sin_nuevos = 0
+            for _ in range(30):
+                nuevos = _extraer_tarjetas_alcampo_html(page.content(), add_item, urls_vistas)
+                count_al += nuevos
+                if count_al >= MAX_PROMOS_ALCAMPO:
+                    break
+
                 try:
                     btn_more = page.query_selector("button:has-text('Ver más'), button:has-text('Cargar más')")
                     if btn_more and btn_more.is_visible():
                         btn_more.click()
-                        page.wait_for_timeout(1400)
+                        page.wait_for_timeout(1200)
                 except Exception:
                     pass
-            scroll_hasta_fondo(page, "a[href*='/products/']", max_pasos=20, espera_ms=1100)
 
-            soup = BeautifulSoup(page.content(), "html.parser")
-            urls_vistas = set()
-            count_al = 0
-            for a in soup.select("a[href*='/products/']"):
-                href = a.get("href", "")
-                if not href:
-                    continue
-                prod_url = limpiar_enlace_promo(href, "https://www.compraonline.alcampo.es").split("?")[0]
-                if prod_url in urls_vistas:
-                    continue
+                altura_antes = page.evaluate("window.scrollY")
+                page.evaluate("window.scrollBy(0, 750)")
+                page.wait_for_timeout(900)
+                altura_despues = page.evaluate("window.scrollY")
 
-                card = a
-                for _ in range(7):
-                    if card.parent and len(card.parent.get_text(strip=True)) < 900:
-                        card = card.parent
-                    else:
+                if nuevos == 0 and altura_despues == altura_antes:
+                    sin_nuevos += 1
+                    if sin_nuevos >= 4:
                         break
+                else:
+                    sin_nuevos = 0
 
-                txt = re.sub(r"\s+", " ", card.get_text(" ", strip=True))
-                p_pack = limpiar_numero_pack(txt)
-                if not p_pack:
-                    continue
-
-                titulo = a.get("aria-label") or a.get("title") or a.get_text(strip=True)
-                if not titulo or len(titulo) < 4:
-                    h_el = card.select_one("h2, h3, [data-test*='title']")
-                    titulo = h_el.get_text(strip=True) if h_el else ""
-                if not titulo or es_producto_al_peso_o_corte(titulo, txt):
-                    continue
-
-                tipo, periodo, f_fin, p_antes, p_act, pct, es_corte = extraer_periodo_y_precios(txt, titulo, permitir_catalogo=True)
-                if es_corte or tipo == "Descartar":
-                    continue
-
-                img = extraer_img_lazy(card, "https://www.compraonline.alcampo.es")
-                det_partes = []
-                if pct:
-                    det_partes.append(pct)
-                elif tipo != "Bajada":
-                    det_partes.append(tipo)
-                if p_antes and p_pack and p_antes > p_pack:
-                    det_partes.append(f"Antes {p_antes:.2f} € → {p_pack:.2f} €")
-                if periodo:
-                    det_partes.append(periodo)
-
-                urls_vistas.add(prod_url)
-                add_item("Alcampo", tipo, titulo, " · ".join(det_partes), f_fin, prod_url, p_pack, img)
-                count_al += 1
-                if count_al >= MAX_PROMOS_ALCAMPO:
-                    break
             print(f"   → Alcampo: {count_al} promos/folletos capturados.")
         except Exception as e:
             print(f"⚠️ Error leyendo Ofertas Alcampo: {e}")
