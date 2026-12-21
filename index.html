@@ -9,6 +9,7 @@
   <link rel="manifest" href="./manifest.json" />
   <title>Despensa & Menú</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="./recetas_base.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
@@ -207,12 +208,12 @@
   </div>
 
   <script>
-    const APP_VERSION = "2.8.0";
+    const APP_VERSION = "2.9.0";
     const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
     const TURNOS = ["Comida", "Cena"];
     const SUPERS = ["Mercadona", "Alcampo", "Ahorramás"];
     const FILTROS_PRECIOS = ["Todos", "En casa", "Mercadona", "Alcampo", "Ahorramás", "En cesta", "Sin datos"];
-    const FILTROS_RECETAS_BASE = ["Todas", "Favoritas", "Comida", "Cena", "Desayuno", "≤ 20 min"];
+    const FILTROS_RECETAS_BASE = ["Todas", "Favoritas", "Comida", "Cena", "Desayuno", "fit", "batch", "express", "ahorro"];
     const ORDEN_PASILLOS = ["Fruta y Verdura", "Carne y Pescado", "Lácteos y Huevos", "Congelados", "Despensa", "Limpieza y Hogar", "Otros"];
     const EMOJI_PASILLO = {
       "Fruta y Verdura": "🥦", "Carne y Pescado": "🥩", "Lácteos y Huevos": "🥚",
@@ -236,6 +237,7 @@
       precioView: localStorage.getItem("pickle_precio_view") || "cards",
       precioFilter: "Todos", recetaFilter: "Todas", ofertaSuperFilter: "Todos", ofertaTipoFilter: "Todos", ofertaSearch: "", ofertaSort: "fecha",
       queCocinoFiltro: "todas",
+      iaPropuestas: [], iaLoading: false, iaCuota: "",
       activeTab: "menu", superMode: false, superLocked: false, isSaving: false, zoomPromo: "none"
     };
 
@@ -266,6 +268,17 @@
       box.classList.remove("opacity-0", "translate-y-2"); box.classList.add("opacity-100", "translate-y-0");
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => { box.classList.remove("opacity-100", "translate-y-0"); box.classList.add("opacity-0", "translate-y-2", "pointer-events-none"); undoBtn.classList.add("hidden"); currentUndoFn = null; }, currentUndoFn ? 4200 : 2100);
+    }
+
+    function getAllRecetas() {
+      const propias = state.recetas.map(r => ({ ...r, esBase: false }));
+      const base = (Array.isArray(window.RECETAS_BASE) ? window.RECETAS_BASE : []).map(r => ({ ...r, esBase: true }));
+      const nombresPropios = new Set(propias.map(r => normalizarBase(r.nombre)));
+      return [...propias, ...base.filter(b => !nombresPropios.has(normalizarBase(b.nombre)))];
+    }
+
+    function findRecetaById(id) {
+      return getAllRecetas().find(x => String(x.id) === String(id)) || null;
     }
 
     function saveExtras() { localStorage.setItem("pickle_extras_compra", JSON.stringify(state.extrasCompra)); scheduleSyncCompraState(); }
@@ -329,17 +342,28 @@
       showToast(state.enCasa[ingId] ? "Marcado: En casa" : "Quitado de En casa");
     }
 
+    function isIngredienteEnCasa(it) {
+      if (it.ing_id && state.enCasa[it.ing_id]) return true;
+      const nom = normalizarBase(it.nombre || "");
+      if (!nom) return false;
+      return state.ingredientes.some(i => {
+        if (!state.enCasa[i.id]) return false;
+        const ni = normalizarBase(i.nombre);
+        return ni && (nom.includes(ni) || ni.includes(nom));
+      });
+    }
+
     function heCocinadoReceta(id) {
-      const r = state.recetas.find(x => String(x.id) === String(id));
+      const r = findRecetaById(id);
       if (!r) return;
       const quitados = [];
       (r.ingredientes || []).forEach(it => {
-        if (state.enCasa[it.ing_id]) {
+        if (it.ing_id && state.enCasa[it.ing_id]) {
           delete state.enCasa[it.ing_id];
           quitados.push(it.ing_id);
         }
       });
-      if (!quitados.length) return showToast("Ningún ingrediente estaba marcado «En casa»");
+      if (!quitados.length) return showToast("Ningún ingrediente vinculado estaba «En casa»");
       saveEnCasa();
       renderPrecios();
       openRecetaDetail(id);
@@ -486,47 +510,156 @@
       );
     }
 
+    async function proponerRecetasGemini() {
+      if (state.iaLoading) return;
+      if (!state.apiUrl || !state.apiKey) {
+        return showToast("Configura URL y Clave API en ⚙️");
+      }
+      const nombresCasa = state.ingredientes.filter(i => !!state.enCasa[i.id]).map(i => i.nombre);
+      const ofertasTop = state.ofertasNovedades.slice(0, 12).map(o => `${o.titulo} (${o.supermercado})`);
+      if (!nombresCasa.length && !ofertasTop.length) {
+        return showToast("Marca antes productos «En casa» o sincroniza ofertas");
+      }
+      state.iaLoading = true;
+      openQueCocinoModal();
+      const modoTexto = {
+        todas: "equilibrado", casi: "aprovechar lo que ya hay en casa",
+        fit: "fit y alta proteína", batch: "batch cooking para tupper",
+        express: "express en menos de 15 minutos", "una-sarten": "una sola sartén sin ensuciar",
+        ahorro: "ahorro aprovechando ofertas"
+      }[state.queCocinoFiltro] || "equilibrado";
+
+      const res = await apiPost({
+        action: "generar_recetas_ia",
+        modo: modoTexto,
+        ingredientes: nombresCasa,
+        ofertas: ofertasTop
+      }, true);
+      state.iaLoading = false;
+      if (res && res.ok && Array.isArray(res.recetas)) {
+        state.iaPropuestas = res.recetas;
+        state.iaCuota = res.cuota || "";
+        showToast(`3 recetas propuestas (${res.cuota || "IA"})`);
+      } else {
+        showToast((res && res.error) ? res.error : "Error al consultar Gemini");
+      }
+      openQueCocinoModal();
+    }
+
+    async function guardarRecetaPropuestaIA(idx) {
+      const r = state.iaPropuestas[idx];
+      if (!r) return;
+      const res = await apiPost({
+        action: "save_receta",
+        nombre: r.nombre || "Receta IA",
+        categoria: r.categoria || "Comida",
+        raciones: Number(r.raciones) || 2,
+        tiempo: Number(r.tiempo_min) || 20,
+        etiquetas: r.etiquetas || "",
+        imagen_url: "",
+        ingredientes: Array.isArray(r.ingredientes) ? r.ingredientes : [],
+        pasos: r.pasos || ""
+      });
+      if (res && res.ok) {
+        showToast(`Guardada: ${r.nombre}`);
+        await loadAllData();
+        openQueCocinoModal();
+      }
+    }
+
+    async function guardarRecetaBaseEnSheets(id) {
+      const r = findRecetaById(id);
+      if (!r) return;
+      const res = await apiPost({
+        action: "save_receta",
+        nombre: r.nombre,
+        categoria: r.categoria || "Comida",
+        raciones: Number(r.raciones) || 2,
+        tiempo: Number(r.tiempo_min) || 20,
+        etiquetas: r.etiquetas || "",
+        imagen_url: r.imagen_url || "",
+        ingredientes: r.ingredientes || [],
+        pasos: r.pasos || ""
+      });
+      if (res && res.ok) {
+        showToast("Guardada en tus recetas");
+        await loadAllData();
+        closeModal();
+      }
+    }
+
     function openQueCocinoModal(filtro = null) {
       if (filtro !== null) state.queCocinoFiltro = filtro;
       const enCasaIds = Object.keys(state.enCasa).filter(k => !!state.enCasa[k]);
       const nombresEnCasa = state.ingredientes.filter(i => enCasaIds.includes(String(i.id))).map(i => i.nombre);
 
-      let ranking = state.recetas.map(r => {
+      let ranking = getAllRecetas().map(r => {
         const ings = r.ingredientes || [];
         if (!ings.length) return { r, pct: 0, tengo: 0, total: 0, faltan: [] };
         const faltan = [];
         let tengo = 0;
         ings.forEach(it => {
-          if (state.enCasa[it.ing_id]) tengo++;
+          if (isIngredienteEnCasa(it)) tengo++;
           else faltan.push(it.nombre);
         });
         return { r, pct: Math.round((tengo / ings.length) * 100), tengo, total: ings.length, faltan };
-      }).sort((a, b) => b.pct - a.pct || a.faltan.length - b.faltan.length);
+      });
 
-      if (state.queCocinoFiltro === "casi") ranking = ranking.filter(x => x.pct >= 75);
+      const f = state.queCocinoFiltro;
+      if (f === "casi") ranking = ranking.filter(x => x.pct >= 75);
+      else if (f === "express") ranking = ranking.filter(x => (Number(x.r.tiempo_min) || 20) <= 15 || parseTags(x.r.etiquetas).includes("express"));
+      else if (["fit", "batch", "una-sarten", "ahorro"].includes(f)) {
+        ranking = ranking.filter(x => parseTags(x.r.etiquetas).includes(f));
+      }
+      ranking.sort((a, b) => b.pct - a.pct || a.faltan.length - b.faltan.length);
 
-      const listHtml = ranking.map(x => `
+      const chipBtn = (k, lbl) => `<button type="button" onclick="openQueCocinoModal('${k}')" class="shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border ${f === k ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-700 border-zinc-200'}">${lbl}</button>`;
+
+      const iaHtml = state.iaPropuestas.length ? `
+        <div class="space-y-2 pt-1">
+          <div class="flex items-center justify-between px-0.5"><span class="text-xs font-bold uppercase tracking-wider text-emerald-700">✨ Propuestas de Gemini</span>${state.iaCuota ? `<span class="text-[11px] text-zinc-400">Cuota hoy: ${escHtml(state.iaCuota)}</span>` : ""}</div>
+          ${state.iaPropuestas.map((r, i) => `
+            <div class="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-1.5">
+              <div class="flex items-start justify-between gap-2">
+                <p class="text-sm font-bold text-zinc-900">${escHtml(r.nombre)}</p>
+                <button type="button" onclick="guardarRecetaPropuestaIA(${i})" class="save-lock shrink-0 px-2.5 py-1 rounded-xl bg-zinc-900 text-white text-xs font-semibold">+ Guardar</button>
+              </div>
+              <p class="text-xs text-zinc-600">${escHtml(r.categoria || "Comida")} · ${r.tiempo_min || 20} min · ${escHtml(r.dificultad || "Fácil")}${r.utensilio ? ` · ${escHtml(r.utensilio)}` : ""}</p>
+              ${r.consejo ? `<p class="text-xs text-emerald-900">💡 ${escHtml(r.consejo)}</p>` : ""}
+            </div>
+          `).join("")}
+        </div>` : "";
+
+      const listHtml = ranking.slice(0, 40).map(x => `
         <div onclick="closeModal(); openRecetaDetail('${escAttr(x.r.id)}')" class="p-3.5 rounded-2xl border border-zinc-200 bg-white flex items-center justify-between gap-3 cursor-pointer">
           <div class="min-w-0 flex-1">
             <p class="text-sm font-bold text-zinc-900 truncate">${state.favRecetas[x.r.id] ? '❤️ ' : ''}${escHtml(x.r.nombre)}</p>
-            <p class="text-xs text-zinc-500 mt-0.5">${x.total === 0 ? "Sin ingredientes definidos" : (x.faltan.length === 0 ? "✅ Lo tienes todo" : `Te falta: ${escHtml(x.faltan.slice(0, 3).join(", "))}${x.faltan.length > 3 ? "…" : ""}`)}</p>
+            <p class="text-xs text-zinc-500 mt-0.5">${x.r.tiempo_min || 20} min · ${x.total === 0 ? "Sin ingredientes" : (x.faltan.length === 0 ? "✅ Lo tienes todo" : `Te falta: ${escHtml(x.faltan.slice(0, 2).join(", "))}${x.faltan.length > 2 ? "…" : ""}`)}</p>
           </div>
           <span class="shrink-0 px-2.5 py-1 rounded-full text-xs font-bold ${x.pct === 100 ? 'bg-emerald-100 text-emerald-800' : (x.pct >= 50 ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600')}">${x.pct}%</span>
         </div>
       `).join("");
 
       openModal(
-        `<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><div><h2 class="text-lg font-bold">¿Qué cocino hoy?</h2><p class="text-xs text-zinc-500">${nombresEnCasa.length} producto(s) marcados «En casa»</p></div><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`,
+        `<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><div><h2 class="text-lg font-bold">¿Qué cocino hoy?</h2><p class="text-xs text-zinc-500">${nombresEnCasa.length} en casa · ${ranking.length} recetas en este modo</p></div><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`,
         `<div class="p-5 overflow-y-auto space-y-4">
           <div class="p-3.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200 space-y-2.5">
-            <p class="text-xs text-zinc-600">Marca los productos que tienes en casa desde la pestaña <b>Precios</b> (botón <b>Casa</b>). También puedes generar una receta nueva fuera:</p>
-            <button type="button" onclick="copiarPromptRecetaIA()" class="w-full py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">📋 Copiar prompt para Gemini / ChatGPT</button>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button type="button" onclick="proponerRecetasGemini()" class="py-2.5 px-3 rounded-2xl bg-emerald-600 text-white text-sm font-semibold ${state.iaLoading ? 'opacity-60' : ''}">${state.iaLoading ? "Pensando..." : "✨ Proponer con Gemini"}</button>
+              <button type="button" onclick="copiarPromptRecetaIA()" class="py-2.5 px-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">📋 Copiar prompt</button>
+            </div>
           </div>
-          <div class="flex gap-2">
-            <button type="button" onclick="openQueCocinoModal('todas')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold border ${state.queCocinoFiltro === 'todas' ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-700 border-zinc-200'}">Todas</button>
-            <button type="button" onclick="openQueCocinoModal('casi')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold border ${state.queCocinoFiltro === 'casi' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-zinc-700 border-zinc-200'}">Me falta poco (≥ 75%)</button>
+          ${iaHtml}
+          <div class="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+            ${chipBtn("todas", "Todas")}
+            ${chipBtn("casi", "Me falta poco")}
+            ${chipBtn("fit", "💪 Fit")}
+            ${chipBtn("batch", "📦 Batch")}
+            ${chipBtn("express", "⚡ Express")}
+            ${chipBtn("una-sarten", "🍳 1 sartén")}
+            ${chipBtn("ahorro", "💸 Ahorro")}
           </div>
-          <div class="space-y-2">${listHtml || '<p class="text-sm text-zinc-400 text-center py-6">No hay recetas que cumplan este filtro.</p>'}</div>
+          <div class="space-y-2">${listHtml || '<p class="text-sm text-zinc-400 text-center py-6">No hay recetas que cumplan este modo.</p>'}</div>
         </div>`
       );
     }
@@ -535,12 +668,7 @@
       const nombres = state.ingredientes.filter(i => !!state.enCasa[i.id]).map(i => i.nombre);
       if (!nombres.length) return showToast("Marca antes productos «En casa»");
       const prompt = `Tengo en casa estos ingredientes:\n- ${nombres.join("\n- ")}\n\nPropón 3 recetas sencillas, rápidas y económicas usando principalmente estos ingredientes. Incluye tiempo aproximado, pasos cortos y si hace falta comprar algún básico.`;
-      try {
-        await navigator.clipboard.writeText(prompt);
-        showToast("Prompt copiado");
-      } catch {
-        showToast("No se pudo copiar");
-      }
+      try { await navigator.clipboard.writeText(prompt); showToast("Prompt copiado"); } catch { showToast("No se pudo copiar"); }
     }
 
     function openOfertasModal(superFilter = null, tipoFilter = null) {
@@ -551,7 +679,6 @@
       if (tipoFilter !== null) state.ofertaTipoFilter = tipoFilter;
 
       const superChips = ["Todos", ...SUPERS].map(f => `<button type="button" onclick="openOfertasModal('${f}', null)" class="px-3.5 py-2 rounded-full text-xs font-semibold border ${state.ofertaSuperFilter === f ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-[#fcf8f5] text-zinc-700 border-zinc-200'}">${f}</button>`).join("");
-
       const baseO = state.ofertasNovedades.filter(o => state.ofertaSuperFilter === "Todos" || String(o.supermercado) === state.ofertaSuperFilter);
       const { bajadas } = getRadarMovimientos();
       const hayBajHist = bajadas.some(x => state.ofertaSuperFilter === "Todos" || x.sup === state.ofertaSuperFilter);
@@ -696,8 +823,8 @@
     }
 
     function openGlobalSearchModal() { openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">Buscar en toda la app</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-3"><input id="globalSearchInput" type="text" oninput="renderGlobalSearchResults()" placeholder="Busca productos, recetas..." class="w-full border border-zinc-200 bg-[#fcf8f5] rounded-2xl px-4 py-3 text-sm focus:outline-none"><div id="globalSearchResults" class="space-y-2"></div></div>`); renderGlobalSearchResults(); setTimeout(() => document.getElementById("globalSearchInput")?.focus(), 70); }
-    function renderGlobalSearchResults() { const box = document.getElementById("globalSearchResults"); if (!box) return; const q = (document.getElementById("globalSearchInput")?.value || "").toLowerCase().trim(); if (q.length < 2) { box.innerHTML = `<p class="text-sm text-zinc-400 text-center py-6">Escribe al menos 2 letras.</p>`; return; } const resRec = state.recetas.filter(r => r.nombre.toLowerCase().includes(q) || String(r.etiquetas || "").toLowerCase().includes(q)).slice(0, 6); const resIng = state.ingredientes.filter(i => i.nombre.toLowerCase().includes(q)).slice(0, 8); let html = ""; if (resRec.length) html += `<div class="space-y-2"><span class="text-xs font-bold uppercase text-zinc-400">Recetas</span>${resRec.map(r => `<button type="button" onclick="closeModal(); openRecetaDetail('${escAttr(r.id)}')" class="w-full text-left p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-sm flex justify-between"><span class="truncate pr-2 font-semibold">${escHtml(r.nombre)}</span><span class="text-zinc-500">${formatEur(calcularCosteReceta(r))}</span></button>`).join("")}</div>`; if (resIng.length) html += `<div class="space-y-2"><span class="text-xs font-bold uppercase text-zinc-400">Precios</span>${resIng.map(i => { const p = getPrecioObj(i.id), best = getSuperPackInfo(p); return `<button type="button" onclick="closeModal(); ${p ? `openProductoZoom('${escAttr(i.id)}', '${escAttr(best ? best.sup : 'Mercadona')}')` : `switchTab('precios')`}" class="w-full text-left p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-sm flex justify-between"><span class="truncate pr-2 font-semibold">${escHtml(i.nombre)}</span><span class="text-emerald-700 font-bold">${best ? `${formatEur(best.val)} (${best.sup})` : 'Sin datos'}</span></button>`; }).join("")}</div>`; box.innerHTML = html || `<p class="text-sm text-zinc-400 text-center py-6">Sin resultados.</p>`; }
-    function openStatsModal() { const counts = { Mercadona: 0, Alcampo: 0, "Ahorramás": 0 }; state.precios.forEach(p => { if (counts[p.mas_barato_kg_l] !== undefined) counts[p.mas_barato_kg_l]++; }); const ranking = Object.entries(counts).sort((a, b) => b[1] - a[1]); let costeSemana = 0; state.menu.forEach(m => { const r = state.recetas.find(x => String(x.id) === String(m.receta_id)); if (r) costeSemana += calcularCosteReceta(r, m.raciones); }); const media = state.menu.length ? costeSemana / state.menu.length : 0; openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">Estadísticas</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-4"><div class="grid grid-cols-2 gap-3"><div class="p-4 rounded-2xl bg-[#fcf8f5] border border-zinc-200"><span class="text-xs text-zinc-500 block">Coste medio / plato</span><span class="text-xl font-bold text-zinc-900">${formatEur(media)}</span></div><div class="p-4 rounded-2xl bg-[#fcf8f5] border border-zinc-200"><span class="text-xs text-zinc-500 block">Líder en €/kg·L</span><span class="text-xl font-bold text-emerald-700">${ranking[0][1] > 0 ? ranking[0][0] : "—"}</span></div></div><div class="p-4 rounded-2xl bg-[#fcf8f5] border border-zinc-200 space-y-3">${ranking.map(([sup, cnt]) => { const pct = Math.round((cnt / Math.max(1, state.precios.length)) * 100); return `<div class="space-y-1"><div class="flex justify-between text-sm"><span class="font-medium text-zinc-800">${sup}</span><span class="font-bold text-zinc-900">${cnt} (${pct}%)</span></div><div class="w-full h-2 bg-zinc-200/80 rounded-full overflow-hidden"><div class="h-full bg-zinc-900 rounded-full" style="width:${pct}%"></div></div></div>`; }).join("")}</div></div>`); }
+    function renderGlobalSearchResults() { const box = document.getElementById("globalSearchResults"); if (!box) return; const q = (document.getElementById("globalSearchInput")?.value || "").toLowerCase().trim(); if (q.length < 2) { box.innerHTML = `<p class="text-sm text-zinc-400 text-center py-6">Escribe al menos 2 letras.</p>`; return; } const resRec = getAllRecetas().filter(r => r.nombre.toLowerCase().includes(q) || String(r.etiquetas || "").toLowerCase().includes(q)).slice(0, 6); const resIng = state.ingredientes.filter(i => i.nombre.toLowerCase().includes(q)).slice(0, 8); let html = ""; if (resRec.length) html += `<div class="space-y-2"><span class="text-xs font-bold uppercase text-zinc-400">Recetas</span>${resRec.map(r => `<button type="button" onclick="closeModal(); openRecetaDetail('${escAttr(r.id)}')" class="w-full text-left p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-sm flex justify-between"><span class="truncate pr-2 font-semibold">${escHtml(r.nombre)}</span><span class="text-zinc-500">${r.tiempo_min || 20} min</span></button>`).join("")}</div>`; if (resIng.length) html += `<div class="space-y-2"><span class="text-xs font-bold uppercase text-zinc-400">Precios</span>${resIng.map(i => { const p = getPrecioObj(i.id), best = getSuperPackInfo(p); return `<button type="button" onclick="closeModal(); ${p ? `openProductoZoom('${escAttr(i.id)}', '${escAttr(best ? best.sup : 'Mercadona')}')` : `switchTab('precios')`}" class="w-full text-left p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-sm flex justify-between"><span class="truncate pr-2 font-semibold">${escHtml(i.nombre)}</span><span class="text-emerald-700 font-bold">${best ? `${formatEur(best.val)} (${best.sup})` : 'Sin datos'}</span></button>`; }).join("")}</div>`; box.innerHTML = html || `<p class="text-sm text-zinc-400 text-center py-6">Sin resultados.</p>`; }
+    function openStatsModal() { const counts = { Mercadona: 0, Alcampo: 0, "Ahorramás": 0 }; state.precios.forEach(p => { if (counts[p.mas_barato_kg_l] !== undefined) counts[p.mas_barato_kg_l]++; }); const ranking = Object.entries(counts).sort((a, b) => b[1] - a[1]); let costeSemana = 0; state.menu.forEach(m => { const r = findRecetaById(m.receta_id); if (r) costeSemana += calcularCosteReceta(r, m.raciones); }); const media = state.menu.length ? costeSemana / state.menu.length : 0; openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">Estadísticas</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-4"><div class="grid grid-cols-2 gap-3"><div class="p-4 rounded-2xl bg-[#fcf8f5] border border-zinc-200"><span class="text-xs text-zinc-500 block">Coste medio / plato</span><span class="text-xl font-bold text-zinc-900">${formatEur(media)}</span></div><div class="p-4 rounded-2xl bg-[#fcf8f5] border border-zinc-200"><span class="text-xs text-zinc-500 block">Líder en €/kg·L</span><span class="text-xl font-bold text-emerald-700">${ranking[0][1] > 0 ? ranking[0][0] : "—"}</span></div></div><div class="p-4 rounded-2xl bg-[#fcf8f5] border border-zinc-200 space-y-3">${ranking.map(([sup, cnt]) => { const pct = Math.round((cnt / Math.max(1, state.precios.length)) * 100); return `<div class="space-y-1"><div class="flex justify-between text-sm"><span class="font-medium text-zinc-800">${sup}</span><span class="font-bold text-zinc-900">${cnt} (${pct}%)</span></div><div class="w-full h-2 bg-zinc-200/80 rounded-full overflow-hidden"><div class="h-full bg-zinc-900 rounded-full" style="width:${pct}%"></div></div></div>`; }).join("")}</div></div>`); }
     function openConfigModal() { openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">Configuración</h2>${state.apiUrl ? `<button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button>` : ""}</div>`, `<div class="p-5 overflow-y-auto space-y-4"><div class="space-y-2"><label class="text-sm font-semibold text-zinc-800 block">URL de Google Apps Script</label><input id="inputApiUrl" type="url" value="${escHtml(state.apiUrl)}" class="w-full border border-zinc-300 rounded-2xl px-4 py-3 text-sm"></div><div class="grid grid-cols-2 gap-3"><div class="space-y-1.5"><label class="text-xs font-semibold text-zinc-700 block">Clave API</label><input id="inputApiKey" type="password" value="${escHtml(state.apiKey)}" class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2.5 text-sm"></div><div class="space-y-1.5"><label class="text-xs font-semibold text-zinc-700 block">Tope semanal (€)</label><input id="inputBudgetTarget" type="number" min="0" step="1" value="${state.presupuestoObjetivo || ''}" class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2.5 text-sm"></div></div><div class="space-y-1.5"><label class="text-xs font-semibold text-zinc-700 block">Token GitHub (permiso workflow_dispatch)</label><input id="inputGhToken" type="password" value="${escHtml(localStorage.getItem('pickle_gh_token') || '')}" class="w-full border border-zinc-300 rounded-2xl px-3.5 py-2.5 text-sm"></div><button onclick="saveApiUrl()" class="w-full py-3.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Guardar y conectar</button><div class="pt-3 border-t border-zinc-200 space-y-2.5"><button type="button" onclick="limpiarCandidatosViejos()" class="save-lock w-full py-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-zinc-800 text-sm font-semibold">Limpiar candidatos huérfanos</button><button type="button" onclick="forzarActualizacionApp()" class="w-full py-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-zinc-800 text-sm font-semibold">Forzar actualización de caché PWA</button><div class="grid grid-cols-2 gap-2"><button type="button" onclick="exportBackup()" class="py-3 rounded-2xl bg-zinc-100 text-zinc-800 text-sm font-semibold">Exportar JSON</button><label class="py-3 rounded-2xl bg-zinc-100 text-zinc-800 text-sm font-semibold text-center cursor-pointer">Importar JSON<input type="file" accept=".json,application/json" onchange="importBackup(event)" class="hidden"></label></div><p class="text-xs text-zinc-400 text-center">Versión ${APP_VERSION}</p></div></div>`); }
     function openLogsScraperModal() { const rows = [...state.logsScraper].reverse().map(l => { const ok = String(l.estado || "").toUpperCase() === "OK"; return `<div class="p-3 rounded-2xl border border-zinc-200 bg-white flex items-start justify-between gap-2"><div class="min-w-0"><p class="text-sm font-semibold text-zinc-900 truncate">${escHtml(l.ingrediente || "")} · ${escHtml(l.supermercado || "")}</p><p class="text-xs text-zinc-500 truncate">${escHtml(l.fecha || "")} · ${escHtml(l.detalle || "")}</p></div><span class="shrink-0 px-2.5 py-1 rounded-full text-xs font-bold ${ok ? 'bg-emerald-50 text-emerald-700' : 'bg-zinc-200 text-zinc-800'}">${escHtml(l.estado || "-")}</span></div>`; }).join(""); openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">Logs del scraper</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-2">${rows || '<p class="text-sm text-zinc-400 text-center py-6">Sin registros.</p>'}</div>`); }
     function openCompraOpcionesModal() { openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">Opciones de compra</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-3"><div class="grid grid-cols-2 gap-2.5"><button type="button" onclick="openGuardarTicketModal()" class="py-3.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Guardar ticket</button><button type="button" onclick="openHistorialComprasModal()" class="py-3.5 rounded-2xl bg-zinc-100 text-zinc-900 text-sm font-semibold">Historial</button></div><div class="space-y-2 pt-1"><button type="button" onclick="closeModal(); copiarListaCompra()" class="w-full text-left px-4 py-3.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-sm font-semibold flex justify-between"><span>Copiar lista (WhatsApp)</span><span>→</span></button><button type="button" onclick="closeModal(); openBudgetPrompt()" class="w-full text-left px-4 py-3.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-sm font-semibold flex justify-between"><span>${state.presupuestoObjetivo > 0 ? `Tope: ${formatEur(state.presupuestoObjetivo)}` : 'Fijar tope semanal'}</span><span>→</span></button><button type="button" onclick="closeModal(); clearCheckedItems()" class="w-full text-left px-4 py-3.5 rounded-2xl bg-[#fcf8f5] border border-zinc-200 text-sm font-semibold flex justify-between"><span>Limpiar tachados</span><span>→</span></button><button type="button" onclick="closeModal(); vaciarCesta()" class="w-full text-left px-4 py-3.5 rounded-2xl bg-red-50 border border-red-200 text-sm font-semibold text-red-600 flex justify-between"><span>Vaciar cesta</span><span>✕</span></button></div></div>`); }
@@ -774,7 +901,7 @@
     function getPriceInSuper(p, sup) { return !p ? 0 : (sup === "Mercadona" ? toNum(p.precio_mercadona) : (sup === "Alcampo" ? toNum(p.precio_alcampo) : (sup === "Ahorramás" ? toNum(p.precio_ahorramas) : 0))); }
     function getSuperPackInfo(p) { if (!p) return null; const ops = [{ sup: "Mercadona", val: toNum(p.precio_mercadona) }, { sup: "Alcampo", val: toNum(p.precio_alcampo) }, { sup: "Ahorramás", val: toNum(p.precio_ahorramas) }].filter(o => o.val > 0); if (!ops.length) return null; ops.sort((a, b) => a.val - b.val); return ops[0]; }
     function getBestImage(p, id, forced = null) { if (p) { const t = forced || String(p.mas_barato_kg_l || "").trim(); if (t === "Mercadona" && p.img_mercadona) return p.img_mercadona; if (t === "Alcampo" && p.img_alcampo) return p.img_alcampo; if (t === "Ahorramás" && p.img_ahorramas) return p.img_ahorramas; if (p.img_mercadona) return p.img_mercadona; if (p.img_alcampo) return p.img_alcampo; if (p.img_ahorramas) return p.img_ahorramas; } return state.candidatos.find(x => String(x.id_ingrediente) === String(id) && x.imagen_url)?.imagen_url || ""; }
-    function calcularCosteReceta(r, racObj = null) { const f = racObj ? (racObj / (Number(r.raciones) || 2)) : 1; let t = 0; (r.ingredientes || []).forEach(it => { const info = getSuperPackInfo(getPrecioObj(it.ing_id)); if (info) t += info.val * (Number(it.cantidad) || 0) * f; }); return t; }
+    function calcularCosteReceta(r, racObj = null) { if (!r || r.esBase) return 0; const f = racObj ? (racObj / (Number(r.raciones) || 2)) : 1; let t = 0; (r.ingredientes || []).forEach(it => { const info = getSuperPackInfo(getPrecioObj(it.ing_id)); if (info) t += info.val * (Number(it.cantidad) || 0) * f; }); return t; }
     function budgetBarColor(pct) { return pct > 100 ? "bg-red-500" : (pct >= 80 ? "bg-zinc-900" : "bg-emerald-600"); }
     function renderAll() { updateScraperHealthDot(); renderMenu(); renderRecetas(); renderCompra(); renderPrecios(); }
     function switchTab(tab) { state.activeTab = tab; updatePageTitle(); ["menu", "recetas", "compra", "precios"].forEach(t => { document.getElementById(`view-${t}`).classList.toggle("hidden", t !== tab); const m = document.getElementById(`nav-${t}`); if (m) { m.classList.toggle("tab-active", t === tab); m.classList.toggle("tab-inactive", t !== tab); } const d = document.getElementById(`desk-nav-${t}`); if (d) { d.classList.toggle("desk-tab-active", t === tab); d.classList.toggle("desk-tab-inactive", t !== tab); } }); window.scrollTo(0, 0); }
@@ -785,10 +912,11 @@
       let añadidos = 0;
       const mapa = {};
       state.menu.forEach(sl => {
-        const r = state.recetas.find(x => String(x.id) === String(sl.receta_id));
-        if (!r) return;
+        const r = findRecetaById(sl.receta_id);
+        if (!r || r.esBase) return;
         const f = (Number(sl.raciones) || 2) / (Number(r.raciones) || 2);
         (r.ingredientes || []).forEach(i => {
+          if (!i.ing_id) return;
           if (!mapa[i.ing_id]) mapa[i.ing_id] = 0;
           mapa[i.ing_id] += (Number(i.cantidad) || 0) * f;
         });
@@ -802,10 +930,8 @@
         state.extrasCompra[ingId][sup] = (Number(state.extrasCompra[ingId][sup]) || 0) + env;
         añadidos++;
       });
-      if (!añadidos) return showToast("No hay ingredientes en el menú");
-      saveExtras();
-      renderCompra();
-      renderPrecios();
+      if (!añadidos) return showToast("No hay ingredientes vinculados en el menú");
+      saveExtras(); renderCompra(); renderPrecios();
       showToast(`Añadidos ${añadidos} productos a la cesta`);
     }
 
@@ -813,20 +939,21 @@
     function handleMenuDragOver(e) { e.preventDefault(); e.currentTarget.classList.add("drag-over"); }
     function handleMenuDragLeave(e) { e.currentTarget.classList.remove("drag-over"); }
     async function handleMenuDrop(e, tDia, tTurno) { e.preventDefault(); e.currentTarget.classList.remove("drag-over"); if (!dragSource) return; const s = dragSource; dragSource = null; if (s.dia === tDia && s.turno === tTurno) return; const sE = state.menu.find(m => m.dia === s.dia && m.turno === s.turno); if (!sE) return; const tE = state.menu.find(m => m.dia === tDia && m.turno === tTurno); state.menu = state.menu.filter(m => !(m.dia === s.dia && m.turno === s.turno) && !(m.dia === tDia && m.turno === tTurno)); state.menu.push({ ...sE, dia: tDia, turno: tTurno }); if (tE) state.menu.push({ ...tE, dia: s.dia, turno: s.turno }); saveCache(); renderAll(); await apiPost({ action: "save_menu", items: state.menu }); showToast(tE ? "Platos intercambiados" : `Movido al ${tDia} (${tTurno})`); }
-    function renderAprovechamientoMenu() { const box = document.getElementById("menuAprovechamientoBox"); if (!box) return; const mapa = {}; state.menu.forEach(sl => { const r = state.recetas.find(x => String(x.id) === String(sl.receta_id)); if (!r) return; (r.ingredientes || []).forEach(ing => { if (!mapa[ing.ing_id]) mapa[ing.ing_id] = { nombre: ing.nombre, platos: new Set(), total: 0 }; mapa[ing.ing_id].platos.add(r.nombre); mapa[ing.ing_id].total += Number(ing.cantidad) || 0; }); }); const comp = Object.values(mapa).filter(x => x.platos.size >= 2).sort((a, b) => b.platos.size - a.platos.size).slice(0, 3); if (!comp.length) { box.classList.add("hidden"); return; } box.classList.remove("hidden"); box.innerHTML = `<b>Aprovechamiento:</b> ${comp.map(c => `${escHtml(c.nombre)} (${c.platos.size} platos)`).join(" · ")}`; }
-    function renderMenu() { renderAprovechamientoMenu(); let costeSemana = 0, asignados = 0, totalSlots = DIAS.length * TURNOS.length; document.getElementById("menuPillsContainer").innerHTML = DIAS.map(d => { const c = state.menu.filter(m => m.dia === d).length; return `<a href="#dia-${d}" class="shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border ${c > 0 ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-200"}">${d.slice(0, 3)}${c > 0 ? ` · ${c}` : ""}</a>`; }).join(""); document.getElementById("menuDaysContainer").innerHTML = DIAS.map(dia => { const slots = TURNOS.map(turno => { const e = state.menu.find(m => m.dia === dia && m.turno === turno), r = e ? state.recetas.find(x => String(x.id) === String(e.receta_id)) : null, esC = turno === "Comida", dnd = `ondragover="handleMenuDragOver(event)" ondragleave="handleMenuDragLeave(event)" ondrop="handleMenuDrop(event, '${dia}', '${turno}')"`; if (r) { asignados++; const coste = calcularCosteReceta(r, e.raciones); costeSemana += coste; return `<div draggable="true" ondragstart="handleMenuDragStart(event, '${dia}', '${turno}')" ${dnd} class="flex items-center justify-between gap-2.5 p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200 cursor-grab"><div onclick="openRecetaDetail('${escAttr(r.id)}', ${e.raciones})" class="cursor-pointer flex-1 min-w-0"><div class="flex items-center gap-2 mb-1 flex-wrap"><span class="px-2 py-0.5 rounded-full text-xs font-semibold border ${esC ? "bg-orange-50 text-orange-700 border-orange-200" : "bg-indigo-50 text-indigo-700 border-indigo-200"}">${esC ? "☀️ Comida" : "🌙 Cena"}</span><span class="text-xs text-zinc-500">${e.raciones} rac. · ${r.tiempo_min || 20} min</span></div><p class="text-base font-semibold text-zinc-900 line-clamp-2">${state.favRecetas[r.id] ? '❤️ ' : ''}${escHtml(r.nombre)}</p></div><div class="flex items-center gap-1.5 shrink-0"><span class="text-sm font-bold bg-white px-2.5 py-1.5 rounded-xl border border-zinc-200">${formatEur(coste)}</span><button onclick="removeMenuSlot('${dia}', '${turno}')" class="save-lock w-9 h-9 rounded-xl text-zinc-500 hover:bg-red-50 hover:text-red-600 text-sm">✕</button></div></div>`; } return `<button ${dnd} onclick="openSelectRecetaForSlot('${dia}', '${turno}')" class="w-full flex items-center justify-between p-3.5 rounded-2xl border border-dashed border-zinc-300 hover:border-zinc-900 hover:bg-white text-left"><span class="text-sm text-zinc-500">${esC ? "☀️ Comida" : "🌙 Cena"} sin planificar</span><span class="text-xs font-semibold text-zinc-800 bg-zinc-100 px-3 py-1.5 rounded-lg">+ Elegir</span></button>`; }).join(""); return `<div id="dia-${dia}" class="glass rounded-3xl p-4 space-y-3 scroll-mt-20"><div class="flex items-center justify-between px-1"><h3 class="text-base font-bold">${dia}</h3><span class="text-xs text-zinc-500">${state.menu.filter(m => m.dia === dia).length}/2</span></div><div class="space-y-2.5">${slots}</div></div>`; }).join(""); const pct = Math.round((asignados / totalSlots) * 100), media = asignados ? costeSemana / asignados : 0, tope = state.presupuestoObjetivo; document.getElementById("menuSummaryBox").innerHTML = `<div class="flex items-center gap-2 flex-wrap"><span class="text-xs font-medium text-zinc-500">Presupuesto semanal (${asignados}/${totalSlots})</span><button type="button" onclick="openBudgetPrompt()" class="text-xs font-semibold text-zinc-700 underline">${tope > 0 ? `Tope ${formatEur(tope)}` : 'Fijar tope'}</button></div><div class="flex items-baseline gap-2 flex-wrap"><span id="menuTotalCost" class="text-2xl font-bold ${tope > 0 && costeSemana > tope ? 'text-red-600' : 'text-zinc-900'}">${costeSemana.toFixed(2).replace(".", ",")} €</span><span class="text-xs text-zinc-500">~${media.toFixed(2).replace(".", ",")} €/plato</span></div><div class="w-48 h-2 bg-zinc-200/80 rounded-full mt-2 overflow-hidden"><div class="h-full ${tope > 0 ? budgetBarColor((costeSemana / tope) * 100) : 'bg-zinc-900'} rounded-full" style="width:${tope > 0 ? Math.min(100, Math.round((costeSemana / tope) * 100)) : pct}%"></div></div>`; }
+    function renderAprovechamientoMenu() { const box = document.getElementById("menuAprovechamientoBox"); if (!box) return; const mapa = {}; state.menu.forEach(sl => { const r = findRecetaById(sl.receta_id); if (!r) return; (r.ingredientes || []).forEach(ing => { const k = ing.ing_id || ing.nombre; if (!mapa[k]) mapa[k] = { nombre: ing.nombre, platos: new Set(), total: 0 }; mapa[k].platos.add(r.nombre); mapa[k].total += Number(ing.cantidad) || 0; }); }); const comp = Object.values(mapa).filter(x => x.platos.size >= 2).sort((a, b) => b.platos.size - a.platos.size).slice(0, 3); if (!comp.length) { box.classList.add("hidden"); return; } box.classList.remove("hidden"); box.innerHTML = `<b>Aprovechamiento:</b> ${comp.map(c => `${escHtml(c.nombre)} (${c.platos.size} platos)`).join(" · ")}`; }
+    function renderMenu() { renderAprovechamientoMenu(); let costeSemana = 0, asignados = 0, totalSlots = DIAS.length * TURNOS.length; document.getElementById("menuPillsContainer").innerHTML = DIAS.map(d => { const c = state.menu.filter(m => m.dia === d).length; return `<a href="#dia-${d}" class="shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border ${c > 0 ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-200"}">${d.slice(0, 3)}${c > 0 ? ` · ${c}` : ""}</a>`; }).join(""); document.getElementById("menuDaysContainer").innerHTML = DIAS.map(dia => { const slots = TURNOS.map(turno => { const e = state.menu.find(m => m.dia === dia && m.turno === turno), r = e ? findRecetaById(e.receta_id) : null, esC = turno === "Comida", dnd = `ondragover="handleMenuDragOver(event)" ondragleave="handleMenuDragLeave(event)" ondrop="handleMenuDrop(event, '${dia}', '${turno}')"`; if (r) { asignados++; const coste = calcularCosteReceta(r, e.raciones); costeSemana += coste; return `<div draggable="true" ondragstart="handleMenuDragStart(event, '${dia}', '${turno}')" ${dnd} class="flex items-center justify-between gap-2.5 p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200 cursor-grab"><div onclick="openRecetaDetail('${escAttr(r.id)}', ${e.raciones})" class="cursor-pointer flex-1 min-w-0"><div class="flex items-center gap-2 mb-1 flex-wrap"><span class="px-2 py-0.5 rounded-full text-xs font-semibold border ${esC ? "bg-orange-50 text-orange-700 border-orange-200" : "bg-indigo-50 text-indigo-700 border-indigo-200"}">${esC ? "☀️ Comida" : "🌙 Cena"}</span><span class="text-xs text-zinc-500">${e.raciones} rac. · ${r.tiempo_min || 20} min</span></div><p class="text-base font-semibold text-zinc-900 line-clamp-2">${state.favRecetas[r.id] ? '❤️ ' : ''}${escHtml(r.nombre)}</p></div><div class="flex items-center gap-1.5 shrink-0">${coste > 0 ? `<span class="text-sm font-bold bg-white px-2.5 py-1.5 rounded-xl border border-zinc-200">${formatEur(coste)}</span>` : ''}<button onclick="removeMenuSlot('${dia}', '${turno}')" class="save-lock w-9 h-9 rounded-xl text-zinc-500 hover:bg-red-50 hover:text-red-600 text-sm">✕</button></div></div>`; } return `<button ${dnd} onclick="openSelectRecetaForSlot('${dia}', '${turno}')" class="w-full flex items-center justify-between p-3.5 rounded-2xl border border-dashed border-zinc-300 hover:border-zinc-900 hover:bg-white text-left"><span class="text-sm text-zinc-500">${esC ? "☀️ Comida" : "🌙 Cena"} sin planificar</span><span class="text-xs font-semibold text-zinc-800 bg-zinc-100 px-3 py-1.5 rounded-lg">+ Elegir</span></button>`; }).join(""); return `<div id="dia-${dia}" class="glass rounded-3xl p-4 space-y-3 scroll-mt-20"><div class="flex items-center justify-between px-1"><h3 class="text-base font-bold">${dia}</h3><span class="text-xs text-zinc-500">${state.menu.filter(m => m.dia === dia).length}/2</span></div><div class="space-y-2.5">${slots}</div></div>`; }).join(""); const pct = Math.round((asignados / totalSlots) * 100), media = asignados ? costeSemana / asignados : 0, tope = state.presupuestoObjetivo; document.getElementById("menuSummaryBox").innerHTML = `<div class="flex items-center gap-2 flex-wrap"><span class="text-xs font-medium text-zinc-500">Presupuesto semanal (${asignados}/${totalSlots})</span><button type="button" onclick="openBudgetPrompt()" class="text-xs font-semibold text-zinc-700 underline">${tope > 0 ? `Tope ${formatEur(tope)}` : 'Fijar tope'}</button></div><div class="flex items-baseline gap-2 flex-wrap"><span id="menuTotalCost" class="text-2xl font-bold ${tope > 0 && costeSemana > tope ? 'text-red-600' : 'text-zinc-900'}">${costeSemana.toFixed(2).replace(".", ",")} €</span><span class="text-xs text-zinc-500">~${media.toFixed(2).replace(".", ",")} €/plato</span></div><div class="w-48 h-2 bg-zinc-200/80 rounded-full mt-2 overflow-hidden"><div class="h-full ${tope > 0 ? budgetBarColor((costeSemana / tope) * 100) : 'bg-zinc-900'} rounded-full" style="width:${tope > 0 ? Math.min(100, Math.round((costeSemana / tope) * 100)) : pct}%"></div></div>`; }
     function openPlantillasModal() { const list = state.plantillasMenu.map(t => `<div class="flex items-center justify-between gap-2 p-3.5 rounded-2xl border border-zinc-200 bg-white"><div class="min-w-0"><p class="text-sm font-bold truncate">${escHtml(t.nombre)}</p><p class="text-xs text-zinc-500">${safeJsonParse(t.items_json, []).length} turnos</p></div><div class="flex items-center gap-1.5 shrink-0"><button type="button" onclick="aplicarPlantillaMenu('${escAttr(t.id)}')" class="save-lock px-3.5 py-2 rounded-xl bg-zinc-900 text-white text-xs font-semibold">Aplicar</button><button type="button" onclick="borrarPlantillaMenu('${escAttr(t.id)}')" class="save-lock w-9 h-9 rounded-xl text-zinc-500 hover:bg-red-50 hover:text-red-600 text-sm">✕</button></div></div>`).join(""); openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">Plantillas</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-4"><div class="p-3 rounded-2xl bg-[#fcf8f5] border border-zinc-200 flex gap-2"><input id="inputTplNombre" type="text" placeholder="Nombre..." class="flex-1 min-w-0 border border-zinc-200 rounded-xl px-3 py-2.5 text-sm bg-white"><button type="button" onclick="guardarPlantillaActual()" class="save-lock px-4 py-2.5 rounded-xl bg-zinc-900 text-white text-sm font-semibold shrink-0">Guardar</button></div><div class="space-y-2">${list || '<p class="text-sm text-zinc-400 text-center py-6">Sin plantillas.</p>'}</div></div>`); }
     async function guardarPlantillaActual() { if (!state.menu.length) return showToast("Menú vacío"); const nombre = document.getElementById("inputTplNombre")?.value.trim(); if (!nombre) return showToast("Escribe un nombre"); const res = await apiPost({ action: "save_plantilla_menu", nombre, items: state.menu }); if (res && res.ok) { showToast("Guardada"); await loadAllData(); openPlantillasModal(); } }
     async function aplicarPlantillaMenu(id) { const t = state.plantillasMenu.find(x => String(x.id) === String(id)); if (!t) return; if (state.menu.length && !confirm(`¿Sustituir por «${t.nombre}»?`)) return; state.menu = safeJsonParse(t.items_json, []); saveCache(); closeModal(); renderAll(); await apiPost({ action: "save_menu", items: state.menu }); showToast("Aplicada"); }
     async function borrarPlantillaMenu(id) { if (!confirm("¿Eliminar?")) return; const res = await apiPost({ action: "delete_plantilla_menu", id }); if (res && res.ok) { await loadAllData(); openPlantillasModal(); } }
 
     async function autocompletarMenu() {
-      if (!state.recetas.length) return showToast("Crea recetas primero");
+      const todas = getAllRecetas();
+      if (!todas.length) return showToast("No hay recetas disponibles");
       let n = 0;
       DIAS.forEach(d => TURNOS.forEach(t => {
         if (!state.menu.find(m => m.dia === d && m.turno === t)) {
-          const pool = state.recetas.filter(r => String(r.categoria || "").toLowerCase() === t.toLowerCase());
-          const src = pool.length ? pool : state.recetas;
+          const pool = todas.filter(r => String(r.categoria || "").toLowerCase() === t.toLowerCase());
+          const src = pool.length ? pool : todas;
           const favs = src.filter(r => !!state.favRecetas[r.id]);
           const elegibles = (favs.length && Math.random() < 0.65) ? favs : src;
           const pick = elegibles[Math.floor(Math.random() * elegibles.length)];
@@ -841,26 +968,24 @@
     }
 
     async function vaciarMenuSemanal() { if (!state.menu.length || !confirm("¿Vaciar menú?")) return; const bk = state.menu.map(m => ({ ...m })); state.menu = []; saveCache(); renderAll(); await apiPost({ action: "save_menu", items: [] }); showToast("Menú vaciado", async () => { state.menu = bk; saveCache(); renderAll(); await apiPost({ action: "save_menu", items: state.menu }); }); }
-    function openSelectRecetaForSlot(dia, turno) { const list = state.recetas.map(r => `<button onclick="assignMenuSlot('${dia}', '${turno}', '${escAttr(r.id)}', ${r.raciones || 2})" class="save-lock w-full text-left p-4 rounded-2xl border border-zinc-200 hover:border-zinc-900 bg-[#fcf8f5] flex justify-between items-center"><div class="min-w-0 pr-2"><p class="text-sm font-semibold truncate">${state.favRecetas[r.id] ? '❤️ ' : ''}${escHtml(r.nombre)}</p><p class="text-xs text-zinc-500">${r.tiempo_min || 20} min · ${r.raciones || 2} rac.</p></div><span class="text-sm font-bold bg-white px-2.5 py-1 rounded-xl border border-zinc-200">${formatEur(calcularCosteReceta(r))}</span></button>`).join(""); openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">${dia} · ${turno}</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-2">${list || '<p class="text-sm text-zinc-500 text-center py-4">Sin recetas.</p>'}</div>`); }
+    function openSelectRecetaForSlot(dia, turno) { const list = getAllRecetas().map(r => `<button onclick="assignMenuSlot('${dia}', '${turno}', '${escAttr(r.id)}', ${r.raciones || 2})" class="save-lock w-full text-left p-3.5 rounded-2xl border border-zinc-200 hover:border-zinc-900 bg-[#fcf8f5] flex justify-between items-center"><div class="min-w-0 pr-2"><p class="text-sm font-semibold truncate">${state.favRecetas[r.id] ? '❤️ ' : ''}${escHtml(r.nombre)}</p><p class="text-xs text-zinc-500">${r.tiempo_min || 20} min · ${r.raciones || 2} rac.${r.esBase ? ' · Guía base' : ''}</p></div><span class="text-xs font-bold bg-white px-2.5 py-1 rounded-xl border border-zinc-200 shrink-0">${r.esBase ? 'Base' : formatEur(calcularCosteReceta(r))}</span></button>`).join(""); openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">${dia} · ${turno}</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-2">${list || '<p class="text-sm text-zinc-500 text-center py-4">Sin recetas.</p>'}</div>`); }
     async function assignMenuSlot(dia, turno, id, rac) { state.menu = state.menu.filter(m => !(m.dia === dia && m.turno === turno)); state.menu.push({ dia, turno, receta_id: id, raciones: rac }); saveCache(); closeModal(); renderAll(); await apiPost({ action: "save_menu", items: state.menu }); showToast(`Añadido al ${dia}`); }
     async function removeMenuSlot(dia, turno) { const rem = state.menu.find(m => m.dia === dia && m.turno === turno); state.menu = state.menu.filter(m => !(m.dia === dia && m.turno === turno)); saveCache(); renderAll(); await apiPost({ action: "save_menu", items: state.menu }); if (rem) showToast("Quitado", async () => { state.menu.push(rem); saveCache(); renderAll(); await apiPost({ action: "save_menu", items: state.menu }); }); }
-    let deckIndex = 0; function openDeckModal() { if (!state.recetas.length) return alert("Añade recetas"); deckIndex = 0; renderDeckCard(); }
-    function renderDeckCard() { const r = state.recetas[deckIndex % state.recetas.length], empty = []; DIAS.forEach(d => TURNOS.forEach(t => { if (!state.menu.find(m => m.dia === d && m.turno === t)) empty.push({ d, t }); })); const next = empty[0] || { d: "Lunes", t: "Comida" }; openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><span class="text-xs font-semibold text-zinc-500 uppercase">Selector rápido</span><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-4"><div class="border border-zinc-200 rounded-3xl p-5 bg-[#fcf8f5] space-y-3">${r.imagen_url ? `<img src="${escHtml(r.imagen_url)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-full h-40 object-cover rounded-2xl">` : ""}<div class="flex justify-between"><span class="px-3 py-1 rounded-full bg-white border border-zinc-200 text-xs font-semibold">${escHtml(r.categoria || "Plato")}</span><span class="text-base font-bold">${formatEur(calcularCosteReceta(r))}</span></div><h3 class="text-lg font-bold">${escHtml(r.nombre)}</h3><p class="text-sm text-zinc-500">⏱ ${r.tiempo_min || 20} min · 👥 ${r.raciones || 2} rac.</p><div class="pt-2 border-t border-zinc-200 space-y-1">${(r.ingredientes || []).map(i => `<p class="text-sm">• ${escHtml(i.nombre)}</p>`).join("")}</div></div><div class="grid grid-cols-2 gap-3"><button onclick="deckIndex++; renderDeckCard();" class="py-3.5 rounded-2xl border border-zinc-300 text-sm font-semibold">Saltar ➔</button><button onclick="assignMenuSlot('${next.d}', '${next.t}', '${escAttr(r.id)}', ${r.raciones || 2})" class="save-lock py-3.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Poner ${next.d.slice(0, 3)}</button></div></div>`); }
+    let deckIndex = 0; function openDeckModal() { const todas = getAllRecetas(); if (!todas.length) return alert("Añade recetas"); deckIndex = 0; renderDeckCard(); }
+    function renderDeckCard() { const todas = getAllRecetas(); const r = todas[deckIndex % todas.length], empty = []; DIAS.forEach(d => TURNOS.forEach(t => { if (!state.menu.find(m => m.dia === d && m.turno === t)) empty.push({ d, t }); })); const next = empty[0] || { d: "Lunes", t: "Comida" }; openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><span class="text-xs font-semibold text-zinc-500 uppercase">Selector rápido</span><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-4"><div class="border border-zinc-200 rounded-3xl p-5 bg-[#fcf8f5] space-y-3">${r.imagen_url ? `<img src="${escHtml(r.imagen_url)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-full h-40 object-cover rounded-2xl">` : ""}<div class="flex justify-between"><span class="px-3 py-1 rounded-full bg-white border border-zinc-200 text-xs font-semibold">${escHtml(r.categoria || "Plato")}</span><span class="text-sm font-bold">${r.esBase ? 'Guía base' : formatEur(calcularCosteReceta(r))}</span></div><h3 class="text-lg font-bold">${escHtml(r.nombre)}</h3><p class="text-sm text-zinc-500">⏱ ${r.tiempo_min || 20} min · 👥 ${r.raciones || 2} rac.</p><div class="pt-2 border-t border-zinc-200 space-y-1">${(r.ingredientes || []).slice(0, 6).map(i => `<p class="text-sm">• ${escHtml(i.nombre)}</p>`).join("")}</div></div><div class="grid grid-cols-2 gap-3"><button onclick="deckIndex++; renderDeckCard();" class="py-3.5 rounded-2xl border border-zinc-300 text-sm font-semibold">Saltar ➔</button><button onclick="assignMenuSlot('${next.d}', '${next.t}', '${escAttr(r.id)}', ${r.raciones || 2})" class="save-lock py-3.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Poner ${next.d.slice(0, 3)}</button></div></div>`); }
 
-    function parseTags(s) { return String(s || "").split(",").map(t => t.trim()).filter(Boolean); }
+    function parseTags(s) { return String(s || "").split(",").map(t => t.trim().toLowerCase()).filter(Boolean); }
     function setRecetaFilter(f) { state.recetaFilter = f; renderRecetas(); }
     function renderRecetas() {
-      const dTags = new Set();
-      state.recetas.forEach(r => parseTags(r.etiquetas).forEach(t => dTags.add(t)));
-      document.getElementById("recetasFilterChips").innerHTML = [...FILTROS_RECETAS_BASE, ...Array.from(dTags).slice(0, 8)].map(f => `<button type="button" onclick="setRecetaFilter('${escAttr(f)}')" class="shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border ${state.recetaFilter === f ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-700 border-zinc-200"}">${f === "Favoritas" ? "❤️ Favoritas" : escHtml(f)}</button>`).join("");
+      const labelChip = f => ({ Favoritas: "❤️ Favoritas", fit: "💪 Fit", batch: "📦 Batch", express: "⚡ Express", ahorro: "💸 Ahorro" }[f] || f);
+      document.getElementById("recetasFilterChips").innerHTML = FILTROS_RECETAS_BASE.map(f => `<button type="button" onclick="setRecetaFilter('${escAttr(f)}')" class="shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border ${state.recetaFilter === f ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-700 border-zinc-200"}">${escHtml(labelChip(f))}</button>`).join("");
       const q = (document.getElementById("searchReceta").value || "").toLowerCase();
-      const filt = state.recetas.filter(r => {
+      const filt = getAllRecetas().filter(r => {
         if (!r.nombre.toLowerCase().includes(q) && !String(r.etiquetas || "").toLowerCase().includes(q)) return false;
         if (state.recetaFilter === "Todas") return true;
         if (state.recetaFilter === "Favoritas") return !!state.favRecetas[r.id];
-        if (state.recetaFilter === "≤ 20 min") return (Number(r.tiempo_min) || 20) <= 20;
         if (["Comida", "Cena", "Desayuno"].includes(state.recetaFilter)) return String(r.categoria || "Comida") === state.recetaFilter;
-        return parseTags(r.etiquetas).includes(state.recetaFilter);
+        return parseTags(r.etiquetas).includes(state.recetaFilter.toLowerCase());
       });
       document.getElementById("recetasList").innerHTML = filt.map(r => {
         const tags = parseTags(r.etiquetas).slice(0, 3);
@@ -872,15 +997,12 @@
             ${r.imagen_url ? `<img src="${escHtml(r.imagen_url)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-14 h-14 rounded-2xl object-cover bg-zinc-100 shrink-0">` : ""}
             <div class="min-w-0">
               <h3 class="text-base font-bold truncate">${escHtml(r.nombre)}</h3>
-              <p class="text-xs text-zinc-500 mt-0.5">${escHtml(r.categoria || "Comida")} · ${r.tiempo_min || 20} min · ${r.raciones || 2} rac.</p>
+              <p class="text-xs text-zinc-500 mt-0.5">${escHtml(r.categoria || "Comida")} · ${r.tiempo_min || 20} min · ${escHtml(r.dificultad || "Fácil")}${r.esBase ? ' · Guía' : ''}</p>
               ${tags.length ? `<div class="flex flex-wrap gap-1 mt-1.5">${tags.map(t => `<span class="px-2 py-0.5 rounded-md bg-zinc-100 text-xs font-semibold text-zinc-600">${escHtml(t)}</span>`).join("")}</div>` : ""}
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <div class="text-right">
-              <span class="text-base font-bold block">${formatEur(total)}</span>
-              <span class="text-xs text-zinc-500 block">${formatEur(porRac)}/rac.</span>
-            </div>
+            ${!r.esBase && total > 0 ? `<div class="text-right"><span class="text-sm font-bold block">${formatEur(total)}</span><span class="text-[11px] text-zinc-500 block">${formatEur(porRac)}/rac.</span></div>` : ""}
             <button type="button" onclick="toggleFavReceta(event, '${escAttr(r.id)}')" class="w-9 h-9 rounded-xl bg-zinc-900/5 flex items-center justify-center text-base">${esFav ? '❤️' : '🤍'}</button>
           </div>
         </div>`;
@@ -888,31 +1010,38 @@
     }
 
     function openRecetaDetail(id, customRac = null) {
-      const r = state.recetas.find(x => String(x.id) === String(id)); if (!r) return;
+      const r = findRecetaById(id); if (!r) return;
       const base = Number(r.raciones) || 2, act = customRac || base, factor = act / base, tags = parseTags(r.etiquetas);
       const total = calcularCosteReceta(r, act);
       const porRac = total / act;
       const esFav = !!state.favRecetas[r.id];
-      const ings = (r.ingredientes || []).map(i => `<li class="flex justify-between py-2.5 border-b border-zinc-100 text-sm"><span class="font-medium">${state.enCasa[i.ing_id] ? '✅ ' : ''}${escHtml(i.nombre)}</span><span class="text-zinc-500">${+(Number(i.cantidad) * factor).toFixed(2)} ${escHtml(i.unidad || "ud")}</span></li>`).join("");
-      const pasos = String(r.pasos || "").split("\n").filter(Boolean).map(p => `<p class="text-sm bg-[#fcf8f5] p-3.5 rounded-2xl border border-zinc-200">${escHtml(p)}</p>`).join("");
+      const metaChips = [
+        r.dificultad ? `<span class="px-2.5 py-1 rounded-full bg-zinc-100 text-xs font-semibold text-zinc-700">🎯 ${escHtml(r.dificultad)}</span>` : "",
+        r.utensilio ? `<span class="px-2.5 py-1 rounded-full bg-zinc-100 text-xs font-semibold text-zinc-700">🍳 ${escHtml(r.utensilio)}</span>` : "",
+        r.conservacion ? `<span class="px-2.5 py-1 rounded-full bg-zinc-100 text-xs font-semibold text-zinc-700">📦 ${escHtml(r.conservacion)}</span>` : ""
+      ].filter(Boolean).join("");
+      const ings = (r.ingredientes || []).map(i => `<li class="flex justify-between py-2.5 border-b border-zinc-100 text-sm"><span class="font-medium">${isIngredienteEnCasa(i) ? '✅ ' : ''}${escHtml(i.nombre)}</span><span class="text-zinc-500">${+(Number(i.cantidad) * factor).toFixed(2)} ${escHtml(i.unidad || "ud")}</span></li>`).join("");
+      const pasos = String(r.pasos || "").split("\n").filter(Boolean).map(p => `<p class="text-sm bg-[#fcf8f5] p-3.5 rounded-2xl border border-zinc-200 leading-relaxed">${escHtml(p)}</p>`).join("");
       openModal(
-        `<div class="flex items-start justify-between gap-2 px-5 py-4 border-b border-zinc-100 shrink-0"><div class="min-w-0"><span class="text-xs text-zinc-400 uppercase">${escHtml(r.categoria || "Receta")} · ${r.tiempo_min || 20} min</span><h2 class="text-lg font-bold truncate">${escHtml(r.nombre)}</h2></div><div class="flex items-center gap-1.5 shrink-0"><button type="button" onclick="toggleFavReceta(event, '${escAttr(r.id)}'); openRecetaDetail('${escAttr(r.id)}', ${act})" class="w-9 h-9 rounded-xl bg-zinc-100 text-base">${esFav ? '❤️' : '🤍'}</button><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div></div>`,
+        `<div class="flex items-start justify-between gap-2 px-5 py-4 border-b border-zinc-100 shrink-0"><div class="min-w-0"><span class="text-xs text-zinc-400 uppercase">${escHtml(r.categoria || "Receta")} · ${r.tiempo_min || 20} min${r.esBase ? ' · Guía base' : ''}</span><h2 class="text-lg font-bold truncate">${escHtml(r.nombre)}</h2></div><div class="flex items-center gap-1.5 shrink-0"><button type="button" onclick="toggleFavReceta(event, '${escAttr(r.id)}'); openRecetaDetail('${escAttr(r.id)}', ${act})" class="w-9 h-9 rounded-xl bg-zinc-100 text-base">${esFav ? '❤️' : '🤍'}</button><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div></div>`,
         `<div class="p-5 overflow-y-auto space-y-4">
-          ${tags.length ? `<div class="flex flex-wrap gap-1.5">${tags.map(t => `<span class="px-2.5 py-1 rounded-full bg-zinc-100 text-xs font-semibold">${escHtml(t)}</span>`).join("")}</div>` : ""}
+          ${(metaChips || tags.length) ? `<div class="flex flex-wrap gap-1.5">${metaChips}${tags.map(t => `<span class="px-2.5 py-1 rounded-full bg-white border border-zinc-200 text-xs font-semibold text-zinc-600">${escHtml(t)}</span>`).join("")}</div>` : ""}
           ${r.imagen_url ? `<img src="${escHtml(r.imagen_url)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-full h-44 object-cover rounded-3xl bg-zinc-100">` : ""}
-          <div class="flex items-center justify-between bg-[#fcf8f5] border border-zinc-200 rounded-2xl p-3"><div class="flex items-center gap-2"><span class="text-sm text-zinc-600">Raciones:</span>${[1, 2, 4].map(n => `<button onclick="openRecetaDetail('${escAttr(r.id)}', ${n})" class="w-9 h-9 rounded-xl text-sm font-semibold ${act === n ? 'bg-zinc-900 text-white' : 'bg-white border border-zinc-200'}">${n}</button>`).join("")}</div><div class="text-right"><span class="text-base font-bold block">${formatEur(total)}</span><span class="text-xs text-zinc-500 block">${formatEur(porRac)}/rac.</span></div></div>
+          ${r.consejo ? `<div class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-950"><b>💡 Consejo:</b> ${escHtml(r.consejo)}</div>` : ""}
+          <div class="flex items-center justify-between bg-[#fcf8f5] border border-zinc-200 rounded-2xl p-3"><div class="flex items-center gap-2"><span class="text-sm text-zinc-600">Raciones:</span>${[1, 2, 4].map(n => `<button onclick="openRecetaDetail('${escAttr(r.id)}', ${n})" class="w-9 h-9 rounded-xl text-sm font-semibold ${act === n ? 'bg-zinc-900 text-white' : 'bg-white border border-zinc-200'}">${n}</button>`).join("")}</div>${!r.esBase && total > 0 ? `<div class="text-right"><span class="text-base font-bold block">${formatEur(total)}</span><span class="text-xs text-zinc-500 block">${formatEur(porRac)}/rac.</span></div>` : `<span class="text-xs font-semibold text-zinc-500">Escalado ×${factor.toFixed(1)}</span>`}</div>
           <div class="grid grid-cols-2 gap-2">
             <button type="button" onclick="closeModal(); openCookMode('${escAttr(r.id)}', ${act})" class="py-3 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">👨‍🍳 Modo cocina</button>
-            <button type="button" onclick="heCocinadoReceta('${escAttr(r.id)}')" class="py-3 rounded-2xl bg-emerald-600 text-white text-sm font-semibold">✓ He cocinado</button>
+            <button type="button" onclick="${r.esBase ? `guardarRecetaBaseEnSheets('${escAttr(r.id)}')` : `heCocinadoReceta('${escAttr(r.id)}')`}" class="save-lock py-3 rounded-2xl bg-emerald-600 text-white text-sm font-semibold">${r.esBase ? '+ Guardar en mis recetas' : '✓ He cocinado'}</button>
           </div>
-          <ul>${ings}</ul>
-          <div class="space-y-2">${pasos || '<p class="text-sm text-zinc-400">Sin pasos.</p>'}</div>
-          <div class="pt-2 flex justify-between items-center gap-2 flex-wrap"><button onclick="deleteReceta('${escAttr(r.id)}')" class="save-lock text-sm text-red-600 font-semibold">Eliminar</button><div class="flex gap-2"><button onclick="duplicarReceta('${escAttr(r.id)}')" class="save-lock px-3.5 py-2.5 rounded-2xl bg-zinc-100 text-sm font-semibold">Duplicar</button><button onclick="openNewRecetaModal('${escAttr(r.id)}')" class="px-3.5 py-2.5 rounded-2xl bg-zinc-100 text-sm font-semibold">Editar</button><button onclick="closeModal()" class="px-4 py-2.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Listo</button></div></div>
+          <div><h3 class="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1">Ingredientes</h3><ul>${ings}</ul></div>
+          <div class="space-y-2"><h3 class="text-xs font-bold uppercase tracking-wider text-zinc-400">Preparación paso a paso</h3>${pasos || '<p class="text-sm text-zinc-400">Sin pasos.</p>'}</div>
+          ${!r.esBase ? `<div class="pt-2 flex justify-between items-center gap-2 flex-wrap"><button onclick="deleteReceta('${escAttr(r.id)}')" class="save-lock text-sm text-red-600 font-semibold">Eliminar</button><div class="flex gap-2"><button onclick="duplicarReceta('${escAttr(r.id)}')" class="save-lock px-3.5 py-2.5 rounded-2xl bg-zinc-100 text-sm font-semibold">Duplicar</button><button onclick="openNewRecetaModal('${escAttr(r.id)}')" class="px-3.5 py-2.5 rounded-2xl bg-zinc-100 text-sm font-semibold">Editar</button><button onclick="closeModal()" class="px-4 py-2.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Listo</button></div></div>` : ''}
         </div>`
       );
     }
+
     async function duplicarReceta(id) { const r = state.recetas.find(x => String(x.id) === String(id)); if (!r) return; closeModal(); await apiPost({ action: "save_receta", nombre: `${r.nombre} (copia)`, categoria: r.categoria || "Comida", raciones: Number(r.raciones) || 2, tiempo: Number(r.tiempo_min) || 20, ingredientes: r.ingredientes || [], pasos: r.pasos || "", etiquetas: r.etiquetas || "", imagen_url: r.imagen_url || "" }); await loadAllData(); showToast("Duplicada"); }
-    function openCookMode(id, activeRac = null) { const r = state.recetas.find(x => String(x.id) === String(id)); if (!r) return; const pasos = String(r.pasos || "").split("\n").map(x => x.trim()).filter(Boolean); cookState.receta = r; cookState.pasos = pasos.length ? pasos : ["Sin pasos."]; cookState.idx = 0; cookState.baseSeconds = Math.max(60, (Number(r.tiempo_min) || 20) * 60); cookState.remainingSeconds = cookState.baseSeconds; stopCookTimer(); document.getElementById("cookTitle").textContent = r.nombre; const base = Number(r.raciones) || 2, f = (activeRac || base) / base; document.getElementById("cookIngBox").innerHTML = `<span class="text-xs font-bold uppercase text-zinc-400 block">Ingredientes</span>${(r.ingredientes || []).map(i => `<p class="text-sm">• ${escHtml(i.nombre)} — ${+(Number(i.cantidad) * f).toFixed(2)} ${escHtml(i.unidad || "ud")}</p>`).join("")}`; renderCookStep(); renderCookTimer(); document.getElementById("cookModeOverlay").classList.remove("hidden"); }
+    function openCookMode(id, activeRac = null) { const r = findRecetaById(id); if (!r) return; const pasos = String(r.pasos || "").split("\n").map(x => x.trim()).filter(Boolean); cookState.receta = r; cookState.pasos = pasos.length ? pasos : ["Sin pasos."]; cookState.idx = 0; cookState.baseSeconds = Math.max(60, (Number(r.tiempo_min) || 20) * 60); cookState.remainingSeconds = cookState.baseSeconds; stopCookTimer(); document.getElementById("cookTitle").textContent = r.nombre; const base = Number(r.raciones) || 2, f = (activeRac || base) / base; document.getElementById("cookIngBox").innerHTML = `<span class="text-xs font-bold uppercase text-zinc-400 block">Ingredientes</span>${(r.ingredientes || []).map(i => `<p class="text-sm">• ${escHtml(i.nombre)} — ${+(Number(i.cantidad) * f).toFixed(2)} ${escHtml(i.unidad || "ud")}</p>`).join("")}`; renderCookStep(); renderCookTimer(); document.getElementById("cookModeOverlay").classList.remove("hidden"); }
     function closeCookMode() { stopCookTimer(); document.getElementById("cookModeOverlay").classList.add("hidden"); }
     function renderCookStep() { document.getElementById("cookProgressText").textContent = `Paso ${cookState.idx + 1} de ${cookState.pasos.length}`; document.getElementById("cookStepText").textContent = cookState.pasos[cookState.idx]; const prev = document.getElementById("cookPrevBtn"); prev.disabled = cookState.idx === 0; prev.style.opacity = cookState.idx === 0 ? "0.4" : "1"; document.getElementById("cookNextBtn").textContent = cookState.idx >= cookState.pasos.length - 1 ? "Terminar" : "Siguiente →"; }
     function stepCookMode(d) { const n = cookState.idx + d; if (n >= cookState.pasos.length) { closeCookMode(); showToast("Listo"); return; } if (n >= 0) { cookState.idx = n; renderCookStep(); } }
@@ -921,7 +1050,7 @@
     function stopCookTimer() { if (cookState.timerId) clearInterval(cookState.timerId); cookState.timerId = null; const btn = document.getElementById("cookTimerToggleBtn"); if (btn) btn.textContent = "Iniciar"; }
     function resetCookTimer() { stopCookTimer(); cookState.remainingSeconds = cookState.baseSeconds; renderCookTimer(); }
     let tempRecetaIngs = [], editingRecetaId = null;
-    function openNewRecetaModal(editId = null) { const ex = editId ? state.recetas.find(x => String(x.id) === String(editId)) : null; editingRecetaId = ex ? ex.id : null; tempRecetaIngs = ex ? (ex.ingredientes || []).map(i => ({ ...i })) : []; const opts = state.ingredientes.map(i => `<option value="${escAttr(i.id)}">${escHtml(i.nombre)}</option>`).join(""); openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">${ex ? "Editar" : "Nueva"} Receta</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-3"><input id="recNombre" type="text" value="${ex ? escHtml(ex.nombre) : ""}" placeholder="Nombre..." class="w-full border border-zinc-200 rounded-2xl px-4 py-3 text-sm"><div class="grid grid-cols-3 gap-2"><select id="recCat" class="border border-zinc-200 rounded-2xl px-2.5 py-2.5 text-sm bg-white"><option value="Comida" ${ex?.categoria === "Comida" ? "selected" : ""}>Comida</option><option value="Cena" ${ex?.categoria === "Cena" ? "selected" : ""}>Cena</option><option value="Desayuno" ${ex?.categoria === "Desayuno" ? "selected" : ""}>Desayuno</option></select><input id="recRac" type="number" value="${ex ? (ex.raciones || 2) : 2}" min="1" class="border border-zinc-200 rounded-2xl px-3 py-2.5 text-sm"><input id="recMin" type="number" value="${ex ? (ex.tiempo_min || 20) : 20}" min="1" class="border border-zinc-200 rounded-2xl px-3 py-2.5 text-sm"></div><input id="recTags" type="text" value="${ex ? escHtml(ex.etiquetas || "") : ""}" placeholder="Etiquetas" class="w-full border border-zinc-200 rounded-2xl px-4 py-2.5 text-sm"><input id="recImg" type="url" value="${ex ? escHtml(ex.imagen_url || "") : ""}" placeholder="URL foto" class="w-full border border-zinc-200 rounded-2xl px-4 py-2.5 text-sm"><div class="border border-zinc-200 rounded-2xl p-3 space-y-2 bg-[#fcf8f5]"><div class="flex gap-2"><select id="selIngAdd" class="flex-1 min-w-0 border border-zinc-200 rounded-xl px-2.5 py-2.5 text-sm bg-white">${opts}</select><input id="cantIngAdd" type="number" step="0.1" value="1" class="w-16 border border-zinc-200 rounded-xl px-2 py-2.5 text-sm bg-white"><button type="button" onclick="addTempIng()" class="px-4 py-2.5 rounded-xl bg-zinc-900 text-white text-sm font-semibold">+</button></div><div id="tempIngList" class="space-y-1.5"></div></div><textarea id="recPasos" rows="3" class="w-full border border-zinc-200 rounded-2xl p-3.5 text-sm">${ex ? escHtml(ex.pasos || "") : ""}</textarea><button onclick="saveNewReceta()" class="save-lock w-full py-3.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Guardar</button></div>`); renderTempIngList(); }
+    function openNewRecetaModal(editId = null) { const ex = editId ? state.recetas.find(x => String(x.id) === String(editId)) : null; editingRecetaId = ex ? ex.id : null; tempRecetaIngs = ex ? (ex.ingredientes || []).map(i => ({ ...i })) : []; const opts = state.ingredientes.map(i => `<option value="${escAttr(i.id)}">${escHtml(i.nombre)}</option>`).join(""); openModal(`<div class="flex items-center justify-between px-5 py-4 border-b border-zinc-100 shrink-0"><h2 class="text-lg font-bold">${ex ? "Editar" : "Nueva"} Receta</h2><button onclick="closeModal()" class="text-sm font-semibold text-zinc-700 bg-zinc-100 px-3.5 py-2 rounded-xl">Cerrar</button></div>`, `<div class="p-5 overflow-y-auto space-y-3"><input id="recNombre" type="text" value="${ex ? escHtml(ex.nombre) : ""}" placeholder="Nombre..." class="w-full border border-zinc-200 rounded-2xl px-4 py-3 text-sm"><div class="grid grid-cols-3 gap-2"><select id="recCat" class="border border-zinc-200 rounded-2xl px-2.5 py-2.5 text-sm bg-white"><option value="Comida" ${ex?.categoria === "Comida" ? "selected" : ""}>Comida</option><option value="Cena" ${ex?.categoria === "Cena" ? "selected" : ""}>Cena</option><option value="Desayuno" ${ex?.categoria === "Desayuno" ? "selected" : ""}>Desayuno</option></select><input id="recRac" type="number" value="${ex ? (ex.raciones || 2) : 2}" min="1" class="border border-zinc-200 rounded-2xl px-3 py-2.5 text-sm"><input id="recMin" type="number" value="${ex ? (ex.tiempo_min || 20) : 20}" min="1" class="border border-zinc-200 rounded-2xl px-3 py-2.5 text-sm"></div><input id="recTags" type="text" value="${ex ? escHtml(ex.etiquetas || "") : ""}" placeholder="Etiquetas (fit,batch,express,ahorro)" class="w-full border border-zinc-200 rounded-2xl px-4 py-2.5 text-sm"><input id="recImg" type="url" value="${ex ? escHtml(ex.imagen_url || "") : ""}" placeholder="URL foto" class="w-full border border-zinc-200 rounded-2xl px-4 py-2.5 text-sm"><div class="border border-zinc-200 rounded-2xl p-3 space-y-2 bg-[#fcf8f5]"><div class="flex gap-2"><select id="selIngAdd" class="flex-1 min-w-0 border border-zinc-200 rounded-xl px-2.5 py-2.5 text-sm bg-white">${opts}</select><input id="cantIngAdd" type="number" step="0.1" value="1" class="w-16 border border-zinc-200 rounded-xl px-2 py-2.5 text-sm bg-white"><button type="button" onclick="addTempIng()" class="px-4 py-2.5 rounded-xl bg-zinc-900 text-white text-sm font-semibold">+</button></div><div id="tempIngList" class="space-y-1.5"></div></div><textarea id="recPasos" rows="3" class="w-full border border-zinc-200 rounded-2xl p-3.5 text-sm">${ex ? escHtml(ex.pasos || "") : ""}</textarea><button onclick="saveNewReceta()" class="save-lock w-full py-3.5 rounded-2xl bg-zinc-900 text-white text-sm font-semibold">Guardar</button></div>`); renderTempIngList(); }
     function renderTempIngList() { const el = document.getElementById("tempIngList"); if (el) el.innerHTML = tempRecetaIngs.map((x, i) => `<div class="flex justify-between items-center text-sm bg-white px-3 py-2 rounded-xl border border-zinc-200"><span>${escHtml(x.nombre)} (x${x.cantidad})</span><button onclick="tempRecetaIngs.splice(${i},1); renderTempIngList()" class="text-red-500 w-8 h-8">✕</button></div>`).join(""); }
     function addTempIng() { const s = document.getElementById("selIngAdd"); if (!s.value) return; tempRecetaIngs.push({ ing_id: s.value, nombre: s.options[s.selectedIndex]?.text || "", cantidad: parseFloat(document.getElementById("cantIngAdd").value) || 1, unidad: "envase" }); renderTempIngList(); }
     async function saveNewReceta() { const nombre = document.getElementById("recNombre").value.trim(); if (!nombre) return alert("Escribe un nombre"); const p = { action: "save_receta", nombre, categoria: document.getElementById("recCat").value, raciones: Number(document.getElementById("recRac").value) || 2, tiempo: Number(document.getElementById("recMin").value) || 20, etiquetas: document.getElementById("recTags").value.trim(), imagen_url: document.getElementById("recImg").value.trim(), ingredientes: tempRecetaIngs, pasos: document.getElementById("recPasos").value }; if (editingRecetaId) p.id = editingRecetaId; closeModal(); await apiPost(p); await loadAllData(); showToast("Guardada"); }
