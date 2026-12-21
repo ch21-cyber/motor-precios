@@ -16,9 +16,9 @@ from bs4 import BeautifulSoup
 SHEET_NAME = "Pickle_Precios_DB"
 CODIGO_POSTAL_MERCADONA = "28038"
 TOP_N_CANDIDATOS = 6
-MAX_PROMOS_MERCADONA = 120
-MAX_PROMOS_AHORRAMAS = 80
-MAX_PROMOS_ALCAMPO = 80
+MAX_PROMOS_MERCADONA = 150
+MAX_PROMOS_AHORRAMAS = 100
+MAX_PROMOS_ALCAMPO = 120
 MAX_LOGS_FILAS = 400
 TARGET_ING_ID = os.environ.get("TARGET_ING_ID", "").strip()
 TARGET_SUPER = os.environ.get("TARGET_SUPER", "").strip().lower()
@@ -107,9 +107,7 @@ def normalizar_texto(texto):
 def debe_procesar_super(nombre_super):
     if not TARGET_SUPER:
         return True
-    s_norm = normalizar_texto(nombre_super)
-    t_norm = normalizar_texto(TARGET_SUPER)
-    return s_norm == t_norm
+    return normalizar_texto(nombre_super) == normalizar_texto(TARGET_SUPER)
 
 
 def es_producto_al_peso_o_corte(titulo, texto=""):
@@ -136,7 +134,7 @@ def es_texto_basura_promo(texto):
     if any(b in t_norm for b in (
         "iniciar sesion", "politica de cookies", "todos los derechos",
         "atencion al cliente", "wishlist-addproduct", "envio gratis",
-        "llévate el envío", "llevate el envio", "en pack, mas facil",
+        "llevate el envio", "en pack, mas facil",
     )):
         return True
     if re.match(r"^bajada de precio a\s*\d+[.,]\d{1,2}\s*€?", t_norm):
@@ -199,7 +197,7 @@ def limpiar_numero_pack(texto):
     if not texto:
         return None
     limpio = re.sub(
-        r"\d+[.,]\d{1,2}\s*€?\s*/\s*(kg|kilo|l|litro|ud|unidad|100\s*g|100\s*ml)",
+        r"\d+[.,]\d{1,2}\s*€?\s*/\s*(kg|kilo|l|litro|100\s*g|100\s*ml)",
         " ",
         str(texto).lower(),
     )
@@ -315,6 +313,26 @@ def reintentar_con_backoff(fn, intentos=2, espera_base=2.5, etiqueta=""):
             print(f"   ↻ Reintento {intento}/{intentos - 1} en {etiqueta} (esperando {pausa:.1f}s)...")
             time.sleep(pausa)
     return None, ultimo_error or "Error desconocido"
+
+
+def scroll_hasta_fondo(page, selector_contador, max_pasos=18, espera_ms=900):
+    """Baja hasta el final real de la página y para cuando no aparecen nuevos elementos."""
+    prev_count = 0
+    sin_cambios = 0
+    for _ in range(max_pasos):
+        page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+        page.wait_for_timeout(espera_ms)
+        try:
+            actual = page.locator(selector_contador).count()
+        except Exception:
+            actual = 0
+        if actual == prev_count:
+            sin_cambios += 1
+            if sin_cambios >= 3:
+                break
+        else:
+            prev_count = actual
+            sin_cambios = 0
 
 
 # ================= MERCADONA =================
@@ -677,15 +695,15 @@ def extraer_periodo_y_precios(texto, titulo="", permitir_catalogo=False):
         flags=re.I,
     )
 
-    # 3) Limpiar precios por kg/litro antes de leer precio de caja
+    # 3) Limpiar SOLO precios por kg/litro/100g/100ml (NO borrar €/ud. porque Mercadona lo usa para el precio actual)
     t_sin_ref = re.sub(
-        r"\d+[.,]\d{1,2}\s*€?\s*/\s*(kg|kilo|l|litro|ud|unidad|100\s*g|100\s*ml)",
+        r"\d+[.,]\d{1,2}\s*€?\s*/\s*(kg|kilo|l|litro|100\s*g|100\s*ml)",
         " ",
         t_sin_raza,
         flags=re.I,
     )
     t_sin_ref = re.sub(
-        r"\d+[.,]\d{1,2}\s*€\s+por\s+(kilogramo|kilo|litro|unidad)",
+        r"\d+[.,]\d{1,2}\s*€\s+por\s+(kilogramo|kilo|litro)",
         " ",
         t_sin_ref,
         flags=re.I,
@@ -699,9 +717,15 @@ def extraer_periodo_y_precios(texto, titulo="", permitir_catalogo=False):
     pct_num = abs(int(m_pct.group(1) or m_pct.group(2))) if m_pct else None
     pct = f"-{pct_num}%" if pct_num else ""
 
-    # 5) Precio anterior
+    # 5) Precio anterior (soporta "Precio anterior: 1,50 € 1,40 €" y "32,95 € 19,95 €")
     precio_antes = None
-    if len(precios) >= 2 and precio_actual:
+    m_ant = re.search(r"precio\s+anterior[:\s]*(\d+[.,]\d{1,2})\s*€", t_sin_ref, re.I)
+    if m_ant and precio_actual:
+        cand_ant = float(m_ant.group(1).replace(",", "."))
+        if cand_ant > precio_actual:
+            precio_antes = cand_ant
+
+    if precio_antes is None and len(precios) >= 2 and precio_actual:
         cand = precios[0]
         if cand > precio_actual and cand <= (precio_actual * 2.8):
             if pct_num:
@@ -710,6 +734,7 @@ def extraer_periodo_y_precios(texto, titulo="", permitir_catalogo=False):
                     precio_antes = cand
             else:
                 precio_antes = cand
+
     if precio_antes is None and pct_num and precio_actual and 0 < pct_num < 90:
         precio_antes = round(precio_actual / (1 - (pct_num / 100.0)), 2)
 
@@ -732,6 +757,27 @@ def extraer_periodo_y_precios(texto, titulo="", permitir_catalogo=False):
         tipo = "Descartar"
 
     return tipo, periodo, fecha_fin, precio_antes, precio_actual, pct, es_al_corte
+
+
+def limpiar_nombre_mercadona(card):
+    """Extrae únicamente el nombre limpio de Mercadona sin repetir formato ni texto de precio."""
+    for sel in (
+        "h4[data-testid='product-cell-description-name']",
+        ".product-cell__description-name",
+        "h4",
+        "h3",
+    ):
+        el = card.select_one(sel)
+        if el:
+            txt = re.sub(r"\s+", " ", el.get_text(" ", strip=True)).strip()
+            if txt and len(txt) >= 3 and "precio anterior" not in txt.lower():
+                return txt[:110]
+    img = card.find("img")
+    if img and img.get("alt"):
+        alt = re.sub(r"\s+", " ", img["alt"]).strip()
+        if len(alt) >= 3:
+            return alt[:110]
+    return ""
 
 
 def extraer_nombre_tile_ahorramas(tile):
@@ -795,17 +841,14 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 timeout=30000,
             )
             page.wait_for_timeout(3500)
-            for _ in range(10):
-                page.evaluate("window.scrollBy(0, 900)")
-                page.wait_for_timeout(700)
+            scroll_hasta_fondo(page, ".product-cell, [data-test*='product']", max_pasos=15, espera_ms=800)
             soup = BeautifulSoup(page.content(), "html.parser")
             count_m = 0
-            for card in soup.select("[data-test*='product'], .product-cell, article"):
+            for card in soup.select(".product-cell, [data-test*='product'], article"):
                 txt = re.sub(r"\s+", " ", card.get_text(" ", strip=True))
                 if not txt or "€" not in txt:
                     continue
-                h_el = card.select_one("h4, h3, [data-test*='product-name'], .product-cell__info")
-                nombre = re.sub(r"\s+", " ", h_el.get_text(" ", strip=True)).strip() if h_el else ""
+                nombre = limpiar_nombre_mercadona(card)
                 if not nombre or es_producto_al_peso_o_corte(nombre, txt):
                     continue
 
@@ -845,9 +888,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 page.goto(url_ah, wait_until="domcontentloaded", timeout=30000)
                 aceptar_cookies_si_existen(page)
                 page.wait_for_timeout(2800)
-                for _ in range(6):
-                    page.evaluate("window.scrollBy(0, 900)")
-                    page.wait_for_timeout(600)
+                scroll_hasta_fondo(page, ".product-tile", max_pasos=8, espera_ms=700)
                 soup = BeautifulSoup(page.content(), "html.parser")
                 tiles = soup.select(".product-tile")
                 if not tiles:
@@ -890,9 +931,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 page.wait_for_selector("a[href*='/products/']", timeout=12000)
             except Exception:
                 page.wait_for_timeout(4000)
-            for _ in range(8):
-                page.evaluate("window.scrollBy(0, 900)")
-                page.wait_for_timeout(800)
+            scroll_hasta_fondo(page, "a[href*='/products/']", max_pasos=20, espera_ms=900)
 
             soup = BeautifulSoup(page.content(), "html.parser")
             urls_vistas = set()
