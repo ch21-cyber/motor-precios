@@ -111,7 +111,6 @@ def normalizar_texto(texto):
 
 
 def normalizar_compacto(texto):
-    """Elimina espacios y signos para que 'elpozo' coincida siempre con 'el pozo'."""
     return re.sub(r"[^a-z0-9]", "", normalizar_texto(texto))
 
 
@@ -135,29 +134,22 @@ def es_producto_al_peso_o_corte(titulo, texto=""):
 
 
 def extraer_tokens_busqueda(termino):
-    """Devuelve (token_principal, tokens_marca_extra)."""
     crudos = [t for t in normalizar_texto(termino).split() if t and t not in STOPWORDS_BUSQUEDA]
     if not crudos:
         return "", []
-    principal = crudos[0]
-    marca = crudos[1:]
-    # Agrupar "el" + "pozo" si venían separados tras quitar stopwords
-    return principal, marca
+    return crudos[0], crudos[1:]
 
 
 def generar_variantes_busqueda(termino):
-    """Prioriza siempre búsquedas que conserven la marca."""
     raw = str(termino or "").strip()
     t_norm = normalizar_texto(raw)
     variantes = [raw]
 
-    # Normalizar ElPozo <-> El Pozo
     if re.search(r"el\s*pozo", t_norm):
         variantes.append(re.sub(r"(?i)el\s+pozo", "elpozo", raw))
         variantes.append(re.sub(r"(?i)elpozo", "el pozo", raw))
 
     palabras = raw.split()
-    # Variantes con burger/burguer manteniendo marca
     if re.search(r"hamburguesas?", t_norm):
         sin_plural = re.sub(r"(?i)hamburguesas", "hamburguesa", raw)
         variantes.append(sin_plural)
@@ -170,7 +162,6 @@ def generar_variantes_busqueda(termino):
     elif len(palabras) >= 1 and palabras[0].lower().endswith("s") and len(palabras[0]) > 4:
         variantes.append(" ".join([palabras[0][:-1]] + palabras[1:]))
 
-    # Solo buscar por el genérico si NO hay marca explícita, o como último fallback
     if len(palabras) >= 2:
         variantes.append(palabras[0])
 
@@ -193,14 +184,11 @@ def coincide_token_en_titulo(tok, tit_norm, tit_comp):
 
 
 def puntuar_y_ordenar_candidatos(termino, candidatos):
-    """Puntúa priorizando coincidencia de MARCA + TIPO de producto."""
     principal, extras = extraer_tokens_busqueda(termino)
     if not principal or not candidatos:
         return candidatos[:TOP_N_CANDIDATOS]
 
-    # Si hay marca multi-palabra tipo ["el", "pozo"], comprobar también junta
     marca_junta = "".join(extras) if len(extras) >= 2 else ""
-
     puntuados = []
     for cand in candidatos:
         tit_norm = normalizar_texto(cand.get("titulo", ""))
@@ -214,20 +202,15 @@ def puntuar_y_ordenar_candidatos(termino, candidatos):
         if not tiene_principal and aciertos_marca == 0:
             continue
 
-        score = 0.0
-        if tiene_principal:
-            score += 60
-        else:
-            score -= 60
-
+        score = 60.0 if tiene_principal else -60.0
         if extras:
             ratio_marca = aciertos_marca / len(extras)
             if ratio_marca == 1.0:
-                score += 100  # Coincidencia total de marca
+                score += 100
             elif aciertos_marca > 0:
                 score += 40 * ratio_marca
             else:
-                score -= 70  # El usuario pidió marca y este producto NO la lleva
+                score -= 70
 
         score -= len(tit_norm) * 0.04
         puntuados.append((score, cand))
@@ -517,6 +500,7 @@ def cargar_catalogo_mercadona():
 
     unicos = {str(p["id"]): p for p in productos}
     CATALOGO_MERCADONA_CACHE = list(unicos.values())
+    print(f"   → Catálogo Mercadona cargado: {len(CATALOGO_MERCADONA_CACHE)} productos únicos.")
     return CATALOGO_MERCADONA_CACHE
 
 
@@ -755,7 +739,6 @@ def buscar_top_alcampo(page, termino):
         cands = _buscar_alcampo_query(page, var)
         for c in cands:
             acumulados[c["id_o_url"]] = c
-        # Si ya hay coincidencia exacta de marca + producto, parar pronto
         if cands and extras:
             top = puntuar_y_ordenar_candidatos(termino, list(acumulados.values()))
             tit_top = normalizar_texto(top[0]["titulo"])
@@ -1047,11 +1030,11 @@ def _extraer_tarjetas_alcampo_html(html, add_item, urls_vistas):
 
 
 def actualizar_ofertas_y_novedades(sheet, page):
-    """Mercadona: API + DOM (Antes -> Ahora exacto) | Ahorramás: todas las páginas | Alcampo: scroll + captura en vivo."""
+    """Mercadona: barrido del catálogo completo (Antes -> Ahora exacto) | Ahorramás: todas las páginas | Alcampo: scroll + captura en vivo."""
     ws_of = obtener_o_crear_pestana(
         sheet,
         "Ofertas_Novedades",
-        filas=1200,
+        filas=1500,
         cols=10,
         headers=OFERTAS_HEADERS,
     )
@@ -1083,47 +1066,38 @@ def actualizar_ofertas_y_novedades(sheet, page):
             img_clean,
         ])
 
-    # 1) MERCADONA: interceptar API JSON para obtener TODOS + previous_unit_price exacto
+    # 1) MERCADONA: barrido DIRECTO del catálogo JSON en memoria (TODAS las bajadas reales con Antes -> Ahora)
     if debe_procesar_super("Mercadona"):
-        merc_api_items = {}
-
-        def _on_merc_response(response):
-            try:
-                if "tienda.mercadona.es/api/" not in response.url:
-                    return
-                ctype = response.headers.get("content-type", "")
-                if "json" not in ctype:
-                    return
-                data = response.json()
-                encontrados = []
-                extraer_productos_recursivo(data, encontrados)
-                for prod in encontrados:
-                    pi = prod.get("price_instructions", {})
-                    if pi.get("price_decreased") or pi.get("previous_unit_price"):
-                        merc_api_items[str(prod["id"])] = prod
-            except Exception:
-                pass
-
-        page.on("response", _on_merc_response)
         try:
-            page.goto(
-                "https://tienda.mercadona.es/home/price-drops/?home_section_type=aut_carrousel",
-                wait_until="domcontentloaded",
-                timeout=30000,
-            )
-            page.wait_for_timeout(3500)
-            scroll_hasta_fondo(page, ".product-cell, [data-test*='product']", max_pasos=24, espera_ms=900)
+            catalogo = cargar_catalogo_mercadona()
+            rebajados = []
+            for prod in catalogo:
+                pi = prod.get("price_instructions", {})
+                if not (pi.get("price_decreased") or pi.get("previous_unit_price")):
+                    continue
+                try:
+                    p_act = float(str(pi.get("unit_price")).replace(",", ".")) if pi.get("unit_price") else None
+                except Exception:
+                    p_act = None
+                try:
+                    p_antes = float(str(pi.get("previous_unit_price")).replace(",", ".")) if pi.get("previous_unit_price") else None
+                except Exception:
+                    p_antes = None
+                if not p_act:
+                    continue
+                pct_val = 0
+                if p_antes and p_antes > p_act:
+                    pct_val = round(((p_antes - p_act) / p_antes) * 100)
+                rebajados.append((pct_val, prod, p_antes, p_act))
+
+            # Ordenar primero los mayores descuentos
+            rebajados.sort(key=lambda x: x[0], reverse=True)
 
             count_m = 0
-            # Primero usar los datos exactos de la API JSON interceptada
-            for prod in merc_api_items.values():
+            for pct_val, prod, p_antes, p_act in rebajados:
                 if count_m >= MAX_PROMOS_MERCADONA:
                     break
                 pi = prod.get("price_instructions", {})
-                p_act = float(pi["unit_price"]) if pi.get("unit_price") else None
-                p_antes = float(pi["previous_unit_price"]) if pi.get("previous_unit_price") else None
-                if not p_act:
-                    continue
                 nombre = str(prod.get("display_name", "")).strip()
                 fmt = formatear_tamano_mercadona(pi)
                 if fmt and not re.search(r"\b\d+[.,]?\d*\s*(kg|g|gr|l|ml|ud|uds)\b", nombre.lower()):
@@ -1132,8 +1106,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
                     continue
                 partes = []
                 if p_antes and p_antes > p_act:
-                    pct_calc = f"-{round(((p_antes - p_act) / p_antes) * 100)}%"
-                    partes.append(pct_calc)
+                    partes.append(f"-{pct_val}%")
                     partes.append(f"Antes {p_antes:.2f} € → {p_act:.2f} €")
                 else:
                     partes.append("Bajada de precio")
@@ -1144,8 +1117,15 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 add_item("Mercadona", "Bajada", nombre, " · ".join(partes), "", enlace, p_act, img)
                 count_m += 1
 
-            # Fallback DOM si la API no trajo productos
+            # Fallback DOM solo si el catálogo JSON no devolvió bajadas
             if count_m == 0:
+                page.goto(
+                    "https://tienda.mercadona.es/home/price-drops/?home_section_type=aut_carrousel",
+                    wait_until="domcontentloaded",
+                    timeout=30000,
+                )
+                page.wait_for_timeout(3500)
+                scroll_hasta_fondo(page, ".product-cell, [data-test*='product']", max_pasos=20, espera_ms=900)
                 soup = BeautifulSoup(page.content(), "html.parser")
                 for card in soup.select(".product-cell, [data-test*='product'], article"):
                     if count_m >= MAX_PROMOS_MERCADONA:
@@ -1179,14 +1159,9 @@ def actualizar_ofertas_y_novedades(sheet, page):
                     add_item("Mercadona", "Bajada", nombre, " · ".join(partes), f_fin, enlace, p_act, img)
                     count_m += 1
 
-            print(f"   → Mercadona: {count_m} bajadas capturadas (API JSON: {len(merc_api_items)}).")
+            print(f"   → Mercadona: {count_m} bajadas capturadas (barrido catálogo completo).")
         except Exception as e:
-            print(f"⚠️ Error Playwright Mercadona bajadas: {e}")
-        finally:
-            try:
-                page.remove_listener("response", _on_merc_response)
-            except Exception:
-                pass
+            print(f"⚠️ Error extrayendo bajadas Mercadona: {e}")
 
     # 2) AHORRAMÁS: paginar todas las páginas de /ofertas/?pmin=0.01&start=X&sz=60
     if debe_procesar_super("Ahorramás"):
