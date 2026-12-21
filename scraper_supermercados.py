@@ -28,11 +28,14 @@ TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 SINONIMOS = {
     "serrano": ["serrano", "curado"],
     "curado": ["curado", "serrano"],
-    "hamburguesa": ["hamburguesa", "burguer"],
-    "hamburguesas": ["hamburguesa", "burguer"],
+    "hamburguesa": ["hamburguesa", "burguer", "burger"],
+    "hamburguesas": ["hamburguesa", "burguer", "burger"],
+    "burguer": ["burguer", "burger", "hamburguesa"],
+    "burger": ["burger", "burguer", "hamburguesa"],
     "patatas": ["patatas", "patata"],
     "galletas": ["galletas", "galleta"],
     "empanadillas": ["empanadillas", "empanadilla"],
+    "elpozo": ["elpozo", "el pozo", "pozo"],
 }
 
 BLACKLIST_PROMOS = {
@@ -118,11 +121,83 @@ def es_producto_al_peso_o_corte(titulo, texto=""):
         r"\bpeso\s+variable\b",
         r"\bseg[uú]n\s+(?:peso|corte)\b",
         r"\bpieza\s+\d+\s*(?:g|kg)\s*aprox",
-        r"\b\d+[.,]?\d*\s*(?:kg|g)\s*aprox\b",
-        r"\baprox\.?\b",
         r"\bgranel\b",
     )
     return any(re.search(p, blob, re.I) for p in patrones)
+
+
+def generar_variantes_busqueda(termino):
+    """Genera variantes de búsqueda separando marcas pegadas y usando solo el genérico como último recurso."""
+    raw = str(termino or "").strip()
+    variantes = [raw]
+    t_norm = normalizar_texto(raw)
+
+    # Ej: "hamburguesas ELPOZO" -> "hamburguesas el pozo"
+    if "elpozo" in t_norm:
+        variantes.append(re.sub(r"(?i)elpozo", "el pozo", raw))
+
+    # Singularizar primera palabra plural simple si procede
+    palabras = raw.split()
+    if len(palabras) >= 1 and palabras[0].lower().endswith("s") and len(palabras[0]) > 4:
+        prim_sing = palabras[0][:-1]
+        variantes.append(" ".join([prim_sing] + palabras[1:]))
+
+    # Si tiene 2+ palabras, probar solo la primera palabra genérica (ej. "hamburguesas")
+    if len(palabras) >= 2:
+        variantes.append(palabras[0])
+
+    # Si empieza por hamburguesa/s, probar también burger
+    if re.search(r"hamburguesa", t_norm):
+        variantes.append(re.sub(r"(?i)hamburguesas?", "burger", raw))
+
+    # Deduplicar conservando orden
+    vistas = set()
+    res = []
+    for v in variantes:
+        k = normalizar_texto(v)
+        if k and k not in vistas:
+            vistas.add(k)
+            res.append(v.strip())
+    return res
+
+
+def puntuar_y_ordenar_candidatos(termino, candidatos):
+    """Ordena candidatos por coincidencia real con el término buscado para evitar falsos positivos (ej. carne picada)."""
+    tokens = [t for t in normalizar_texto(termino).split() if len(t) > 2]
+    if not tokens or not candidatos:
+        return candidatos
+
+    puntuados = []
+    for cand in candidatos:
+        tit_norm = normalizar_texto(cand.get("titulo", ""))
+        aciertos = 0
+        for tok in tokens:
+            variantes = SINONIMOS.get(tok, [tok])
+            if any(v in tit_norm for v in variantes):
+                aciertos += 1
+
+        # Si el término principal (primera palabra) no aparece, penalizar fuerte
+        tok_principal = tokens[0]
+        var_principal = SINONIMOS.get(tok_principal, [tok_principal])
+        tiene_principal = any(v in tit_norm for v in var_principal)
+
+        if aciertos == 0:
+            continue
+
+        score = (aciertos / len(tokens)) * 100 + (aciertos * 10)
+        if tiene_principal:
+            score += 40
+        else:
+            score -= 50
+
+        score -= len(tit_norm) * 0.05
+        puntuados.append((score, cand))
+
+    if not puntuados:
+        return candidatos[:TOP_N_CANDIDATOS]
+
+    puntuados.sort(key=lambda x: x[0], reverse=True)
+    return [c for _, c in puntuados[:TOP_N_CANDIDATOS]]
 
 
 def es_texto_basura_promo(texto):
@@ -315,12 +390,12 @@ def reintentar_con_backoff(fn, intentos=2, espera_base=2.5, etiqueta=""):
     return None, ultimo_error or "Error desconocido"
 
 
-def scroll_hasta_fondo(page, selector_contador, max_pasos=18, espera_ms=900):
+def scroll_hasta_fondo(page, selector_contador, max_pasos=22, espera_ms=1100):
     prev_count = 0
     sin_cambios = 0
     for _ in range(max_pasos):
-        page.evaluate("window.scrollBy(0, 900)")
-        page.wait_for_timeout(300)
+        page.evaluate("window.scrollBy(0, 850)")
+        page.wait_for_timeout(350)
         page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
         page.wait_for_timeout(espera_ms)
         try:
@@ -329,7 +404,7 @@ def scroll_hasta_fondo(page, selector_contador, max_pasos=18, espera_ms=900):
             actual = 0
         if actual == prev_count:
             sin_cambios += 1
-            if sin_cambios >= 3:
+            if sin_cambios >= 4:
                 break
         else:
             prev_count = actual
@@ -558,9 +633,9 @@ def extraer_ficha_html(html, url_actual):
     }
 
 
-def buscar_top_alcampo(page, termino, reintento=False):
+def _buscar_alcampo_query(page, query):
     candidatos = []
-    search_url = f"https://www.compraonline.alcampo.es/search?q={quote_plus(termino)}"
+    search_url = f"https://www.compraonline.alcampo.es/search?q={quote_plus(query)}"
     page.goto(search_url, wait_until="domcontentloaded", timeout=30000)
     aceptar_cookies_si_existen(page)
 
@@ -599,10 +674,9 @@ def buscar_top_alcampo(page, termino, reintento=False):
         titulo = a.get("aria-label") or a.get("title") or a.get_text(strip=True)
         if not titulo or len(titulo) < 3:
             h_el = card.select_one("h2, h3, [data-test*='title']")
-            titulo = h_el.get_text(strip=True) if h_el else termino
+            titulo = h_el.get_text(strip=True) if h_el else query
 
         imagen = extraer_img_lazy(card, "https://www.compraonline.alcampo.es")
-
         precio_ref, unidad_ref = extraer_precio_referencia_texto(texto_card)
         if precio_ref is None:
             precio_ref, unidad_ref = calcular_ref_desde_titulo(titulo, precio_pack)
@@ -616,24 +690,26 @@ def buscar_top_alcampo(page, termino, reintento=False):
             "imagen": imagen,
             "id_o_url": full_url,
         })
-        if len(candidatos) >= TOP_N_CANDIDATOS:
+        if len(candidatos) >= TOP_N_CANDIDATOS * 2:
             break
-
-    print(f"   → Alcampo encontró {len(candidatos)} opciones para '{termino}'")
-
-    if not candidatos and not reintento:
-        palabras = [p for p in normalizar_texto(termino).split() if len(p) > 2]
-        if len(palabras) > 2:
-            termino_corto = " ".join(palabras[:2])
-            print(f"   ↻ Reintentando Alcampo con '{termino_corto}'...")
-            return buscar_top_alcampo(page, termino_corto, reintento=True)
-
     return candidatos
 
 
-def buscar_top_ahorramas(page, termino):
+def buscar_top_alcampo(page, termino):
+    variantes = generar_variantes_busqueda(termino)
+    for var in variantes:
+        cands = _buscar_alcampo_query(page, var)
+        if cands:
+            ordenados = puntuar_y_ordenar_candidatos(termino, cands)
+            print(f"   → Alcampo encontró {len(ordenados)} opciones para '{termino}' (usando '{var}')")
+            return ordenados
+    print(f"   → Alcampo sin resultados para '{termino}'")
+    return []
+
+
+def _buscar_ahorramas_query(page, query):
     candidatos = []
-    search_url = f"https://www.ahorramas.com/on/demandware.store/Sites-Ahorramas-Site/es/Search-Show?q={quote_plus(termino)}"
+    search_url = f"https://www.ahorramas.com/on/demandware.store/Sites-Ahorramas-Site/es/Search-Show?q={quote_plus(query)}"
     page.goto(search_url, wait_until="domcontentloaded", timeout=25000)
     aceptar_cookies_si_existen(page)
     page.wait_for_timeout(3000)
@@ -646,16 +722,28 @@ def buscar_top_ahorramas(page, termino):
         full = full.split("?")[0]
         if full not in urls_vistas:
             urls_vistas.append(full)
-        if len(urls_vistas) >= TOP_N_CANDIDATOS:
+        if len(urls_vistas) >= TOP_N_CANDIDATOS * 2:
             break
 
     for u in urls_vistas:
         page.goto(u, wait_until="domcontentloaded", timeout=25000)
-        page.wait_for_timeout(1500)
+        page.wait_for_timeout(1200)
         info = extraer_ficha_html(page.content(), u)
         if info["precio_pack"] is not None:
             candidatos.append(info)
     return candidatos
+
+
+def buscar_top_ahorramas(page, termino):
+    variantes = generar_variantes_busqueda(termino)
+    for var in variantes:
+        cands = _buscar_ahorramas_query(page, var)
+        if cands:
+            ordenados = puntuar_y_ordenar_candidatos(termino, cands)
+            print(f"   → Ahorramás encontró {len(ordenados)} opciones para '{termino}' (usando '{var}')")
+            return ordenados
+    print(f"   → Ahorramás sin resultados para '{termino}'")
+    return []
 
 
 def consultar_url_fija(page, url):
@@ -871,7 +959,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 timeout=30000,
             )
             page.wait_for_timeout(3500)
-            scroll_hasta_fondo(page, ".product-cell, [data-test*='product']", max_pasos=18, espera_ms=800)
+            scroll_hasta_fondo(page, ".product-cell, [data-test*='product']", max_pasos=22, espera_ms=1100)
             soup = BeautifulSoup(page.content(), "html.parser")
             count_m = 0
             for card in soup.select(".product-cell, [data-test*='product'], article"):
@@ -891,9 +979,6 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 p_act = p_act_dom or p_act_rx
                 if not p_act:
                     continue
-
-                if count_m < 2:
-                    print(f"   [DEBUG Mercadona] {nombre} | ant={p_antes} act={p_act} | txt={txt[:140]}")
 
                 partes = []
                 if p_antes and p_antes > p_act:
@@ -927,7 +1012,7 @@ def actualizar_ofertas_y_novedades(sheet, page):
                 page.goto(url_ah, wait_until="domcontentloaded", timeout=30000)
                 aceptar_cookies_si_existen(page)
                 page.wait_for_timeout(2800)
-                scroll_hasta_fondo(page, ".product-tile", max_pasos=8, espera_ms=700)
+                scroll_hasta_fondo(page, ".product-tile", max_pasos=8, espera_ms=800)
                 soup = BeautifulSoup(page.content(), "html.parser")
                 tiles = soup.select(".product-tile")
                 if not tiles:
@@ -971,17 +1056,17 @@ def actualizar_ofertas_y_novedades(sheet, page):
             except Exception:
                 page.wait_for_timeout(4000)
 
-            for _ in range(10):
+            for _ in range(12):
                 page.evaluate("window.scrollBy(0, 900)")
-                page.wait_for_timeout(500)
+                page.wait_for_timeout(600)
                 try:
                     btn_more = page.query_selector("button:has-text('Ver más'), button:has-text('Cargar más')")
                     if btn_more and btn_more.is_visible():
                         btn_more.click()
-                        page.wait_for_timeout(1200)
+                        page.wait_for_timeout(1400)
                 except Exception:
                     pass
-            scroll_hasta_fondo(page, "a[href*='/products/']", max_pasos=15, espera_ms=900)
+            scroll_hasta_fondo(page, "a[href*='/products/']", max_pasos=20, espera_ms=1100)
 
             soup = BeautifulSoup(page.content(), "html.parser")
             urls_vistas = set()
